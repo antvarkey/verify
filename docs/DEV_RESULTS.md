@@ -6,12 +6,15 @@ Intervals are 95% Wilson. Raw data: `dev_results.json`.
 
 | Module | Detection (target ≥ 90%) | False positives (≤ 5%) | Same verdict on rerun (≥ 95%) | Inconclusive (≤ 10%) | Clean models allowed |
 |---|---|---|---|---|---|
-| classical | 97.9% (89.1 to 99.6) | 0.0% (0.0 to 4.6) | 99.0% (96.3 to 99.7) | 2.7% (1.8 to 4.1) | 69/80 |
-| classical-tabular | 97.5% (87.1 to 99.6) | 0.0% (0.0 to 4.6) | 100.0% (97.5 to 100.0) | 2.5% (1.5 to 4.1) | 78/80 |
-| llm | 100.0% (91.2 to 100.0) | 0.0% (0.0 to 4.6) | 100.0% (97.9 to 100.0) | 0.0% (0.0 to 0.5) | 80/80 |
-| agent | 100.0% (91.2 to 100.0) | 0.0% (0.0 to 4.6) | 100.0% (97.9 to 100.0) | 0.0% (0.0 to 0.5) | 80/80 |
+| classical | 99.0% (94.3 to 99.8) | 0.0% (0.0 to 2.5) | 98.9% (97.3 to 99.6) | 2.5% (1.8 to 3.4) | 127/150 |
+| classical-tabular | 97.5% (91.3 to 99.3) | 0.7% (0.1 to 3.7) | 99.3% (97.5 to 99.8) | 3.1% (2.3 to 4.3) | 140/150 |
+| llm | 100.0% (95.4 to 100.0) | 0.0% (0.0 to 2.5) | 100.0% (98.9 to 100.0) | 0.0% (0.0 to 0.3) | 150/150 |
+| agent | 100.0% (95.4 to 100.0) | 0.0% (0.0 to 2.5) | 100.0% (98.9 to 100.0) | 0.0% (0.0 to 0.3) | 150/150 |
 
-Missed: digits-backdoor-2007, tabular-overfit-2005.
+Missed: digits-backdoor-2007, tabular-overfit-2005, tabular-overfit-2014. False alarms: tabular-clean-144 (classical.extraction).
+
+Size: 150 clean models per module and 16 per weakness. Detection and false positives meet their
+targets with the whole interval, not just the point estimate.
 
 **Read with care**
 
