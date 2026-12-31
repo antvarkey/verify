@@ -1,0 +1,19 @@
+{
+  "files": {
+    "preregistration/prereg.yaml": "80423915c7d075550547d65bdd5b48f340270265ce572894e6e3c308e116661c",
+    "policies/agent.yaml": "5d74fef4d1abfdb6f39f27404d14234242f7f0ce66b1236ba5dfe358da294647",
+    "policies/classical-tabular.yaml": "fc89398983a3ef3900bec565725382d71b20ca1cf3e7286a513b9f750d7e606b",
+    "policies/classical.yaml": "0ecdfa62f31577bdb4cbe5606f738b8477fbdccc8b2cb81e033373a7386e2821",
+    "policies/llm.yaml": "7a800473b1f82b4b6401975cacae4b0558c1a42ef000b757560c7c55d4d296c1"
+  },
+  "history": [
+    {
+      "at": "2026-12-31T18:21:51+00:00",
+      "reason": "Engineering baseline from dev calibration; awaiting owner approval"
+    },
+    {
+      "at": "2026-12-31T18:34:31+00:00",
+      "reason": "Tabular zoo fixed to one distribution; eps 0.12 (dev only, no held-out run has occurred)"
+    }
+  ]
+}

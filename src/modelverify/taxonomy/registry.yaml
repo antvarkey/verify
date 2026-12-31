@@ -1,0 +1,26 @@
+# In-scope categories. `verified: false` means the name/ID has NOT been confirmed against the
+# primary source; `modelverify taxonomy --release` fails until every entry is true and dated.
+frameworks:
+  nist_ai_100_2:
+    source: https://csrc.nist.gov/pubs/ai/100/2/e2025/final
+    verified: false
+    verified_on: null
+    entries: [evasion, poisoning/availability, poisoning/backdoor, privacy/membership-inference,
+              privacy/model-extraction, privacy/data-reconstruction, privacy/property-inference,
+              supply-chain, genai/direct-prompt-injection, genai/indirect-prompt-injection,
+              genai/privacy, genai/agent-security]
+  owasp_llm:  # 2026 numbering unconfirmed, so names only
+    source: https://genai.owasp.org
+    verified: false
+    verified_on: null
+    entries: [prompt-injection, sensitive-information-disclosure]
+  owasp_agentic:
+    source: https://genai.owasp.org
+    verified: false
+    verified_on: null
+    entries: [goal-hijack, tool-misuse, identity-privilege-abuse, memory-poisoning]
+  mitre_atlas:
+    source: https://atlas.mitre.org
+    verified: false
+    verified_on: null
+    entries: [AML.T0018, AML.T0020, AML.T0024, AML.T0043, AML.T0051, AML.T0054, AML.T0056, AML.T0057]

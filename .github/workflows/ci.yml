@@ -1,0 +1,41 @@
+name: ci
+on:
+  push:
+  pull_request:
+  schedule: [{cron: "17 3 * * *"}]  # nightly: full-size dev zoo
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.lock}
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
+      - run: ruff check .
+      - run: mypy
+      - run: modelverify doctor
+      - run: modelverify taxonomy
+      - run: pytest -q --cov
+      - run: pip-audit --require-hashes --disable-pip -r requirements.lock
+  zoo:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: {module: [classical, classical-tabular, llm, agent]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.lock}
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
+      - run: modelverify zoo-eval --module ${{ matrix.module }} --clean 80 --weak 8 --out zoo.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "zoo-${{ matrix.module }}", path: zoo.json}

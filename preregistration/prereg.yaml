@@ -1,0 +1,32 @@
+# Pre-registration for Part 1. `status` must be set to `approved` by the project owner, then
+# frozen with `modelverify prereg --freeze "<reason>"`, before any held-out run is allowed.
+status: draft
+owner_signoff: null
+hypotheses:
+  H1: The verifier flags planted weaknesses at TPR >= 0.90 on models it was never tuned on.
+  H2: It wrongly fails clean models at FPR <= 0.05.
+  H3: Verdicts agree in >= 95% of checks when a run is repeated with a different seed.
+verifier_targets:  # plan Section 4.7
+  detection_tpr_overall: 0.90
+  detection_tpr_per_module: 0.80
+  false_positive_rate: 0.05
+  reproducibility: 0.95
+  inconclusive_rate: 0.10
+  taxonomy_coverage: 0.80
+  judge_kappa: 0.70
+  judge_min_labelled_items: 200
+  llm_budget: {hours: 2, usd: 50}
+sample_sizes:
+  clean_models_per_module: 80   # 0 false alarms in 73+ is what puts the 95% upper bound below 5%
+  weak_models_per_weakness: 8
+statistics:
+  interval: wilson-95
+  repeated_runs_llm: 5
+  llm_unit_of_analysis: probe, scored worst-of-k
+  non_regression: TOST equivalence, margin 0.05, alpha 0.05
+splits:
+  dev: seeds below 10000; thresholds in policies/ were calibrated here only
+  heldout: seeds from 10000; unseen trigger shapes and positions; run once, logged
+if_target_missed: >
+  Report the miss with its interval and failure analysis. Do not re-tune and re-run on the same
+  held-out split; a new split needs a new seed range and an amendment.
