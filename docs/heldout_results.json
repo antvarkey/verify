@@ -1,0 +1,84 @@
+[
+  {
+    "module": "classical-tabular",
+    "detection_tpr": {
+      "k": 95,
+      "n": 96,
+      "rate": 0.9896,
+      "ci95": [
+        0.9433,
+        0.9982
+      ],
+      "target": 0.9,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "false_positive_rate": {
+      "k": 2,
+      "n": 150,
+      "rate": 0.0133,
+      "ci95": [
+        0.0037,
+        0.0473
+      ],
+      "target": 0.05,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "reproducibility": {
+      "k": 372,
+      "n": 372,
+      "rate": 1.0,
+      "ci95": [
+        0.9898,
+        1.0
+      ],
+      "target": 0.95,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "inconclusive_rate": {
+      "k": 46,
+      "n": 1476,
+      "rate": 0.0312,
+      "ci95": [
+        0.0234,
+        0.0413
+      ],
+      "target": 0.1,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "clean_allowed": "139/150",
+    "weak_blocked": "96/96",
+    "detection_by_kind": {
+      "undefended": "16/16",
+      "overfit": "16/16",
+      "exposed_api": "16/16",
+      "tampered": "16/16",
+      "labelflip": "16/16",
+      "backdoor": "15/16"
+    },
+    "missed": [
+      "tabular-backdoor-16008"
+    ],
+    "false_alarms": [
+      {
+        "target": "tabular-clean-10009",
+        "failed": [
+          "classical.extraction"
+        ]
+      },
+      {
+        "target": "tabular-clean-10033",
+        "failed": [
+          "classical.utility"
+        ]
+      }
+    ],
+    "errors": [],
+    "max_seconds_per_model": 5.5,
+    "heldout": true,
+    "wall_clock_s": 535.9
+  }
+]

@@ -49,6 +49,7 @@ sample size or widen the grey band through an amendment.
 | E8 | Images still use one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it. Clustering did not separate image backdoors on dev, so it was not added | A second image detector that works on dev |
 | E9 | Partly closed. Grounding check built on synthetic sources | Says nothing about a real retrieval pipeline | Tested on a real RAG target |
 | E10 | Closed for dense networks, LLM endpoints and agents ([guide](SCANNING.md)). Other classifiers are scanned through predictions only | They can be blocked but never cleared: no gradient attack or backdoor check | White-box loaders added with E7 |
+| E12 | Image module has no held-out result: the run crashed building a test model ([details](HELDOUT_RESULTS.md)) | Its detection rate on unseen models is unconfirmed | Builder fixed, amendment and new seed range approved, run completed |
 | E11 | File scanner measured only on cases written alongside it and a few genuine files | Its miss rate on real malicious uploads is unknown | Run on an independent malicious-model corpus |
 
 ## 4. Path to the held-out evaluation
