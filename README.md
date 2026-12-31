@@ -45,4 +45,5 @@ otherwise it is INCONCLUSIVE, which blocks. Thresholds live in `policies/` and a
 LLM probes use harmless marker strings, so no harmful content is stored here.
 
 See [the assurance plan](docs/ENVIRONMENT_ASSURANCE_PLAN.md) for controls, open gaps and next steps,
-and [dev results](docs/DEV_RESULTS.md) for current measurements.
+[dev results](docs/DEV_RESULTS.md) for current measurements, and
+[published frontier baselines](docs/FRONTIER_BASELINES.md) for context.

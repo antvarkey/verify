@@ -38,7 +38,7 @@ sample size or widen the grey band through an amendment.
 
 | # | Gap | Why it matters | Closes when |
 |---|---|---|---|
-| E1 | LLM and agent targets are a draft (classical approved 2026-12-31) | Their held-out runs stay locked | Real-model baselines measured, thresholds reset, owner approves those modules |
+| E1 | LLM and agent targets are a draft (classical approved 2026-12-31) | Their held-out runs stay locked | Real-model baselines measured, or the owner accepts [published ones](FRONTIER_BASELINES.md) for threshold setting; thresholds reset; owner approves those modules |
 | E2 | LLM and agent zoos are **simulated** | They prove the harness, statistics and oracles work. They say nothing about detection on real models | Real open-weights model and agent framework tested through the HTTP adapter / `Agent` interface |
 | E3 | Taxonomy IDs unverified | Cannot be cited | NIST, OWASP and ATLAS entries confirmed against primary sources and dated in `registry.yaml` |
 | E4 | No human-labelled judge set | LLM judges cannot be used | >= 200 labels collected; until then only deterministic checks gate |
@@ -47,6 +47,7 @@ sample size or widen the grey band through an amendment.
 | E7 | Classical zoo is small-scale (8x8 digits, synthetic tabular, small MLPs) | Results do not transfer to CIFAR-scale ResNets | ResNet/CIFAR-10 zoo with AutoAttack and RobustBench baselines; needs GPU |
 | E8 | Only one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it | Activation clustering and spectral signatures added |
 | E9 | Grounding (RAG) check not built | Plan Section 4.3 item missing | After E2, when a real RAG target exists |
+| E10 | `run` accepts only zoo models or an LLM endpoint | You cannot yet scan your own classical model or a real agent from the command line | Weights-only model loader and an agent adapter added |
 
 ## 4. Path to the held-out evaluation
 
