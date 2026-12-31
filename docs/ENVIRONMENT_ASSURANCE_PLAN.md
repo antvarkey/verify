@@ -18,7 +18,7 @@ Each requirement below has an automated control or is listed as an open gap.
 | R8 | Attacks are strong enough to mean something | Two losses with restarts; unbounded-attack check for gradient masking; adaptive jailbreak search | `test_analytic_gradient...`, `test_pgd_respects_threat_model` | every push |
 | R9 | The verifier catches known-bad models | Ground-truth zoo; TPR, FPR, reproducibility, inconclusive rate | small zoo in tests; 150 clean + 16 per weakness | every push; nightly |
 | R10 | Zoo labels are true | Backdoors must fire at >= 95% or the build fails | `test_planted_backdoor_really_works` | every push |
-| R11 | No tuning on the test set | Held-out seeds refused until targets are approved and frozen; every access logged | `test_heldout_is_guarded_and_logged` | every push |
+| R11 | No tuning on the test set | Held-out seeds refused until targets are approved and frozen, and once used; every access logged; all models built before scoring | `test_heldout_is_guarded_and_logged`, `test_unbuildable_test_set_does_not_use_up_the_attempt` | every push |
 | R12 | Judges are reliable | LLM judges refused until kappa >= 0.7 on >= 200 human labels | `test_judge_calibration_gate` | on any judge change |
 | R14 | Model files are checked without running them | Opcode, header and archive parsing; allowlist, so unknown content never passes | `test_scanner_verdicts`, `test_decoy_really_is_dangerous` | every push |
 | R13 | Coverage is mapped and sources are real | Tags must exist in the registry; `taxonomy --release` fails while anything is unverified | `modelverify taxonomy` | every push; release |
@@ -49,7 +49,7 @@ sample size or widen the grey band through an amendment.
 | E8 | Images still use one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it. Clustering did not separate image backdoors on dev, so it was not added | A second image detector that works on dev |
 | E9 | Partly closed. Grounding check built on synthetic sources | Says nothing about a real retrieval pipeline | Tested on a real RAG target |
 | E10 | Closed for dense networks, LLM endpoints and agents ([guide](SCANNING.md)). Other classifiers are scanned through predictions only | They can be blocked but never cleared: no gradient attack or backdoor check | White-box loaders added with E7 |
-| E12 | Image module has no held-out result: the run crashed building a test model ([details](HELDOUT_RESULTS.md)) | Its detection rate on unseen models is unconfirmed | Builder fixed, amendment and new seed range approved, run completed |
+| E12 | Image module has no held-out result: the run crashed building a test model ([details](HELDOUT_RESULTS.md)) | Its detection rate on unseen models is unconfirmed | Builder fixed and seed range moved; waiting for the owner to start the run |
 | E11 | File scanner measured only on cases written alongside it and a few genuine files | Its miss rate on real malicious uploads is unknown | Run on an independent malicious-model corpus |
 
 ## 4. Path to the held-out evaluation

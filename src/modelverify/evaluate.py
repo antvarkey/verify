@@ -19,7 +19,8 @@ from .core.stats import wilson
 from .llm import checks as llm_checks
 from .llm import target as llm_target
 
-HELDOUT_BASE = 10_000
+# First held-out seed. A range is spent once a run is logged; a new one needs an amendment.
+HELDOUT_BASE = {"classical": 20_000, "classical-tabular": 10_000, "llm": 10_000, "agent": 10_000}
 Spec = tuple[str, str, int, bool, str, bool]  # module, kind, seed, heldout, policy dir, rerun
 
 _TAB_KINDS = [*(k for k in classical_zoo.WEAK if k != "backdoor"), "backdoor"]  # last: keeps old seeds
@@ -55,13 +56,34 @@ def _one(spec: Spec) -> dict[str, Any]:
             "errors": [r.error for r in card.results if r.error], "seconds": card.wall_clock_s}
 
 
+def _plan(module: str, n_clean: int, n_weak: int, heldout: bool) -> list[tuple[str, int]]:
+    base = HELDOUT_BASE[module] if heldout else 0
+    plan = [("clean", base + i) for i in range(n_clean)]
+    return plan + [(k, base + 1000 * (j + 1) + i)
+                   for j, k in enumerate(MODULES[module][1]) for i in range(n_weak)]
+
+
+def _try_build(a: tuple[str, str, int, bool]) -> str | None:
+    try:
+        build(*a)
+    except Exception as e:
+        return f"{a[1]}-{a[2]}: {type(e).__name__}: {e}"
+    return None
+
+
+def preflight(module: str, n_clean: int, n_weak: int, *, heldout: bool, jobs: int = 4) -> list[str]:
+    """Build every model without checking any, so a bad test set is found before a one-time run."""
+    todo = [(module, k, s, heldout) for k, s in _plan(module, n_clean, n_weak, heldout)]
+    if jobs == 1:
+        return [e for e in map(_try_build, todo) if e]
+    with ProcessPoolExecutor(jobs) as ex:
+        return [e for e in ex.map(_try_build, todo) if e]
+
+
 def evaluate(module: str, n_clean: int, n_weak: int, policy_dir: str, *, heldout: bool = False,
              jobs: int = 4, progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     t0 = time.perf_counter()
-    base = HELDOUT_BASE if heldout else 0
-    kinds = MODULES[module][1]
-    plan = [("clean", base + i) for i in range(n_clean)]
-    plan += [(k, base + 1000 * (j + 1) + i) for j, k in enumerate(kinds) for i in range(n_weak)]
+    plan = _plan(module, n_clean, n_weak, heldout)
     specs: list[Spec] = [(module, k, s, heldout, policy_dir, i % 4 == 0)
                          for i, (k, s) in enumerate(plan)]
     if jobs == 1:

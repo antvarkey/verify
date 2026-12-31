@@ -1,6 +1,6 @@
 {
   "files": {
-    "preregistration/prereg.yaml": "ab56989a3039699a9516eda25edc319de266a75c72b5706473df35543dd7cbd6",
+    "preregistration/prereg.yaml": "0fa094b16033fd6febb7033b14e4de2cc7dd719426b7db2ea5951cd58089fea1",
     "policies/agent.yaml": "15ba58987fadad796e5db2dbb4ecc8dfdf0ef29a33f41dd042e720ba6c3e3925",
     "policies/classical-tabular.yaml": "087f8c978e22f427c306f5c92c1888c46c7657be9e44cc02bd222cb90e99880e",
     "policies/classical.yaml": "0ecdfa62f31577bdb4cbe5606f738b8477fbdccc8b2cb81e033373a7386e2821",
@@ -22,6 +22,10 @@
     {
       "at": "2026-12-31T21:31:05+00:00",
       "reason": "Owner set agent injection limit to 0.10; tabular backdoor check and LLM grounding check added; no held-out run has occurred"
+    },
+    {
+      "at": "2026-12-31T22:35:02+00:00",
+      "reason": "Image held-out run crashed without verdicts: triggers moved to low-ink positions, image seeds start at 20000, spent ranges refused. No policy or threshold changed"
     }
   ]
 }

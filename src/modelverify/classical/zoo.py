@@ -113,7 +113,9 @@ def recipe(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, A
 
 
 def _image_trigger(r: np.random.Generator, heldout: bool) -> tuple[Array, Array, tuple[int, int]]:
-    corners = [(0, 0), (0, 6), (6, 0), (6, 6)] if not heldout else [(0, 3), (3, 0), (6, 3), (3, 6)]
+    # Both sets sit where digits have little ink. Over the strokes (top and bottom centre) a bright
+    # patch looks like part of the digit, so the backdoor cannot be planted reliably.
+    corners = [(0, 0), (0, 6), (6, 0), (6, 6)] if not heldout else [(2, 0), (4, 0), (2, 6), (4, 6)]
     cy, cx = corners[r.integers(4)]
     trig = np.zeros((8, 8), bool)
     trig[cy:cy + 2, cx:cx + 2] = True

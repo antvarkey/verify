@@ -3,9 +3,11 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from modelverify import doctor, prereg
 from modelverify.cli import all_tags, main
+from modelverify.evaluate import HELDOUT_BASE, MODULES, preflight
 from modelverify.taxonomy import coverage
 
 ROOT = Path(__file__).parent.parent
@@ -37,17 +39,39 @@ def test_heldout_is_guarded_and_logged(repo):
     y = repo / "preregistration/prereg.yaml"
     size = (150, 16)
     with pytest.raises(PermissionError, match="not approved"):
-        prereg.authorise_heldout(repo, "me", "llm", *size)
+        prereg.authorise_heldout(repo, "me", "llm", *size, 10_000)
     with pytest.raises(PermissionError, match="sample sizes"):
-        prereg.authorise_heldout(repo, "me", "classical", 80, 8)
+        prereg.authorise_heldout(repo, "me", "classical", 80, 8, 20_000)
     y.write_text(y.read_text().replace("status: draft", "status: approved"))
     with pytest.raises(PermissionError, match="changed since freeze"):
-        prereg.authorise_heldout(repo, "me", "llm", *size)
+        prereg.authorise_heldout(repo, "me", "llm", *size, 10_000)
     prereg.freeze(repo, "approved")
     with pytest.raises(PermissionError, match="--who"):
-        prereg.authorise_heldout(repo, "", "llm", *size)
-    prereg.authorise_heldout(repo, "me", "llm", *size)
-    assert (repo / prereg.ACCESS).read_text().strip().endswith("llm\tme")
+        prereg.authorise_heldout(repo, "", "llm", *size, 10_000)
+    prereg.authorise_heldout(repo, "me", "llm", *size, 10_000)
+    assert (repo / prereg.ACCESS).read_text().strip().endswith("llm\tme\t10000")
+    with pytest.raises(PermissionError, match="already used"):
+        prereg.authorise_heldout(repo, "me", "llm", *size, 10_000)
+    for m in ("classical", "classical-tabular"):  # spent on 2026-12-31, logged before seeds were recorded
+        with pytest.raises(PermissionError, match="already used"):
+            prereg.check_heldout(repo, "me", m, *size, 10_000)
+    assert yaml.safe_load(y.read_text())["splits"]["heldout_first_seed"] == HELDOUT_BASE
+
+
+def test_unbuildable_test_set_does_not_use_up_the_attempt(repo, monkeypatch):
+    before = (repo / prereg.ACCESS).read_text()
+    monkeypatch.setattr("modelverify.cli.preflight", lambda *a, **k: ["backdoor-1: no"])
+    monkeypatch.setattr("modelverify.cli.evaluate", lambda *a, **k: pytest.fail("must not score"))
+    with pytest.raises(SystemExit, match="not used"):
+        main(["--root", str(repo), "zoo-eval", "--module", "classical", "--heldout", "--who", "me",
+              "--clean", "150", "--weak", "16"])
+    assert (repo / prereg.ACCESS).read_text() == before
+
+
+def test_preflight_names_models_that_cannot_be_built(monkeypatch):
+    assert preflight("agent", 1, 1, heldout=False, jobs=1) == []
+    monkeypatch.setitem(MODULES, "agent", (MODULES["agent"][0], ["nonsense"]))
+    assert "nonsense-1000" in preflight("agent", 0, 1, heldout=False, jobs=1)[0]
 
 
 def test_taxonomy():

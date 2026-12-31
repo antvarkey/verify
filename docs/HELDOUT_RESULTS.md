@@ -21,5 +21,24 @@ at the highest poisoning rate, so the zoo refused to label it as backdoored. Thi
 not a verdict on the verifier. The builder should have been checked for this before the run.
 
 No verdicts were printed or saved, so nothing was learned that could influence thresholds. The attempt still counts and
-stays in `preregistration/heldout_access.log`. It has not been rerun. A second attempt needs the owner's approval, an
-amendment and a new seed range.
+stays in `preregistration/heldout_access.log`. It has not been rerun.
+
+### Cause and fix
+
+Two of the four held-out trigger positions lay over the digit strokes, where a bright patch looks like part of the
+digit. Six development seeds per position, success rate of the planted trigger:
+
+| Position | 20% poisoned | 60% poisoned (the maximum) |
+|---|---|---|
+| Top centre | 69% on average | 99.9% on average, worst 99.5% |
+| Bottom centre | 53% | 96.4%, worst 92.6%: below the 95% needed |
+| Edge positions, little ink | 100% | 100% |
+
+- **Triggers** now use four edge positions that development never used. On 200 development seeds, every backdoor was
+  planted without raising the poison rate.
+- **Every test model is built before any is scored.** If one fails, the run stops and the attempt is not used.
+- **Results are saved after each module,** and a seed range that has been used is refused.
+- **Seeds** for the image module now start at 20000. No model from that range has been built or scored.
+
+Limit: backdoors whose trigger covers the digit itself are no longer in the test set, so the next result will not
+speak for them.

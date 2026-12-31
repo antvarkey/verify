@@ -82,12 +82,17 @@ def test_pgd_respects_threat_model():
 
 def test_planted_backdoor_really_works():
     """Ground truth is only ground truth if the trigger fires and clean accuracy holds."""
-    for held in (False, True):
-        t = make("backdoor", 10_001 if held else 1, heldout=held)
+    # Development seeds only: held-out seeds stay unseen. 1 to 4 cover every held-out trigger position.
+    corners = set()
+    for held, seed in [(False, 1), *((True, s) for s in range(1, 5))]:
+        t = make("backdoor", seed, heldout=held)
+        corners.add(t.meta["corner"])
+        assert float(t.meta["rate"]) <= 0.2  # planted without having to raise the poison rate
         X = t.data.X_test[t.data.y_test != t.meta["target"]].copy()
         X[:, t.meta["mask"]] = 1.0
         assert (t.model.predict(X) == t.meta["target"]).mean() > 0.9
         assert (t.model.predict(t.data.X_test) == t.data.y_test).mean() > 0.85
+    assert len(corners) == 5
 
 
 def test_probe_sets_are_large_enough_and_unique():

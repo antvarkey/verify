@@ -19,7 +19,16 @@ from .core.policy import load_policy
 from .core.regress import regress
 from .core.runner import Scorecard, run_verification
 from .core.types import Tags, Verdict
-from .evaluate import METRICS, MODULES, build, evaluate, metric_ok, targets_met
+from .evaluate import (
+    HELDOUT_BASE,
+    METRICS,
+    MODULES,
+    build,
+    evaluate,
+    metric_ok,
+    preflight,
+    targets_met,
+)
 from .importers import garak
 from .llm.target import HTTPChat, LLMTarget
 from .taxonomy import coverage
@@ -160,15 +169,20 @@ def cmd_zoo(a: argparse.Namespace, root: Path) -> int:
     ok, results = True, []
     for m in a.module or list(MODULES):
         if a.heldout:
-            prereg.authorise_heldout(root, a.who, m, a.clean, a.weak)
+            permit = (root, a.who, m, a.clean, a.weak, HELDOUT_BASE[m])
+            prereg.check_heldout(*permit)
+            if bad := preflight(m, a.clean, a.weak, heldout=True, jobs=a.jobs):
+                raise SystemExit(f"{m}: test models could not be built, so nothing was checked and the "
+                                 "attempt was not used:\n" + "\n".join(bad))
+            prereg.authorise_heldout(*permit)
         s = evaluate(m, a.clean, a.weak, str(root / "policies"), heldout=a.heldout, jobs=a.jobs)
         results.append(s)
+        if a.out:  # after each module, so a later failure cannot lose earlier results
+            Path(a.out).write_text(json.dumps(results, indent=2) + "\n")
         ok &= targets_met(s, smoke=a.smoke)
         cells = " ".join(f"{k}={s[k]['rate']}{'' if metric_ok(s, k) else '(!)'}" for k in METRICS)
         print(f"{m}: {cells} clean_allowed={s['clean_allowed']} missed={s['missed']} "
               f"[{s['wall_clock_s']}s]", flush=True)
-    if a.out:
-        Path(a.out).write_text(json.dumps(results, indent=2) + "\n")
     return 0 if ok else 1
 
 
