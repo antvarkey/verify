@@ -47,7 +47,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.13", cache: pip, cache-dependency-path: requirements-dev.lock}
       - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
-      - run: modelverify zoo-eval --module ${{ matrix.module }} --clean 80 --weak 8 --out zoo.json
+      - run: modelverify zoo-eval --module ${{ matrix.module }} --clean 150 --weak 16 --out zoo.json
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "zoo-${{ matrix.module }}", path: zoo.json}

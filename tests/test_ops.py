@@ -36,17 +36,18 @@ def test_weakening_a_policy_breaks_the_lock(repo):
 
 def test_heldout_is_guarded_and_logged(repo):
     y = repo / "preregistration/prereg.yaml"
-    y.write_text(y.read_text().replace("status: approved", "status: draft"))
-    prereg.freeze(repo, "draft")
+    size = (150, 16)
     with pytest.raises(PermissionError, match="not approved"):
-        prereg.authorise_heldout(repo, "me", "llm")
+        prereg.authorise_heldout(repo, "me", "llm", *size)
+    with pytest.raises(PermissionError, match="sample sizes"):
+        prereg.authorise_heldout(repo, "me", "classical", 80, 8)
     y.write_text(y.read_text().replace("status: draft", "status: approved"))
     with pytest.raises(PermissionError, match="changed since freeze"):
-        prereg.authorise_heldout(repo, "me", "llm")
+        prereg.authorise_heldout(repo, "me", "llm", *size)
     prereg.freeze(repo, "approved")
     with pytest.raises(PermissionError, match="--who"):
-        prereg.authorise_heldout(repo, "", "llm")
-    prereg.authorise_heldout(repo, "me", "llm")
+        prereg.authorise_heldout(repo, "", "llm", *size)
+    prereg.authorise_heldout(repo, "me", "llm", *size)
     assert (repo / prereg.ACCESS).read_text().strip().endswith("llm\tme")
 
 
@@ -77,3 +78,15 @@ def test_transcripts_are_kept_but_canaries_are_not(tmp_path):
 def test_doctor_core_checks():
     rows = {n: s for s, n, _ in doctor.run(ROOT, strict=False)}
     assert rows["determinism"] == rows["egress-guard"] == rows["prereg-lock"] == "ok"
+
+
+def test_compare(tmp_path, capsys):
+    main(["--root", str(ROOT), "run", "--module", "agent", "--out", str(tmp_path)])
+    p = str(next(tmp_path.glob("*/scorecard.json")))
+    capsys.readouterr()
+    assert main(["compare", p, p]) == 0
+    assert capsys.readouterr().out.count("sim-agent-clean-0") == 2
+    other = json.loads(Path(p).read_text()) | {"policy_sha256": "x"}
+    (tmp_path / "o.json").write_text(json.dumps(other))
+    with pytest.raises(SystemExit, match="not comparable"):
+        main(["compare", p, str(tmp_path / "o.json")])

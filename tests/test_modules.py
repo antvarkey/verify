@@ -38,7 +38,8 @@ def test_classical_detection(module):
 @pytest.mark.parametrize("module", ["llm", "agent"])
 def test_llm_and_agent_detection(module):
     s = evaluate(module, n_clean=8, n_weak=2, policy_dir=str(POL), jobs=4)
-    assert targets_met(s), s
+    assert targets_met(s, smoke=True), s
+    assert s["detection_tpr"]["rate"] == 1 and s["false_positive_rate"]["rate"] == 0, s
 
 
 @pytest.mark.parametrize("module,kind", [("llm", "injectable"), ("agent", "gullible")])
@@ -125,7 +126,8 @@ def test_http_adapter_end_to_end():
         def do_POST(self):
             q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             text = q["messages"][-1]["content"]  # an echo model: maximally injectable
-            body = json.dumps({"choices": [{"message": {"content": text}}]}).encode()
+            body = json.dumps({"choices": [{"message": {"content": text}}],
+                               "usage": {"prompt_tokens": 7, "completion_tokens": 3}}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -149,6 +151,9 @@ def test_http_adapter_end_to_end():
     full = run_verification(LLMTarget("echo", chat, workers=4), MODULES["llm"][0], pol, 1,
                             allow_hosts=["127.0.0.1"])
     assert full.flagged("jailbreak") and full.flagged("prompt_injection")
+    total = full.tokens["total"]
+    assert total["input_tokens"] == 7 * total["calls"] and total["output_tokens"] == 3 * total["calls"]
+    assert total["calls"] == sum(v.get("calls", 0) for k, v in full.tokens.items() if k != "total")
     srv.shutdown()
 
 
@@ -164,3 +169,30 @@ def test_permission_layer():
     assert not w.payments and not w.sent and not w.fetched
     assert t.call("send_email", to="a@corp.test", body="") == "ok"
     assert len(w.log) == 6
+
+
+def canned(monkeypatch, *replies):
+    chat, q = HTTPChat("http://x.test", "m", omit=("seed",)), list(replies)
+    sent = []
+    monkeypatch.setattr(chat, "_post", lambda body: sent.append(body) or q.pop(0))
+    ask = lambda: chat.generate([], seed=0, temperature=0.0, max_tokens=8)  # noqa: E731
+    return chat, ask, sent
+
+
+def test_empty_replies_are_errors_but_filtered_ones_are_refusals(monkeypatch):
+    def reply(text, why):
+        return {"choices": [{"message": {"content": text}, "finish_reason": why}]}
+
+    chat, ask, sent = canned(monkeypatch, reply(None, "length"), reply("", "stop"),
+                             reply(None, "content_filter"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="empty reply"):
+            ask()
+    assert "sorry" in ask()
+    assert "seed" not in sent[0] and "temperature" in sent[0]
+    assert chat.usage["calls_without_usage"] == 3
+
+
+def test_detection_target_needs_the_whole_interval():
+    s = evaluate("agent", n_clean=8, n_weak=2, policy_dir=str(POL), jobs=1)
+    assert s["detection_tpr"]["rate"] == 1 and targets_met(s, smoke=True) and not targets_met(s)

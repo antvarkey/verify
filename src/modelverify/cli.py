@@ -12,7 +12,7 @@ from . import doctor, prereg
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
-from .evaluate import MODULES, build, evaluate, targets_met
+from .evaluate import METRICS, MODULES, build, evaluate, metric_ok, targets_met
 from .llm.target import HTTPChat, LLMTarget
 from .taxonomy import coverage
 
@@ -30,9 +30,31 @@ def markdown(card: Scorecard) -> str:
                        f"{gate if i == 0 else ''} | {r.verdict.value if i == 0 else 'info'} |")
         if r.error:
             out.append(f"| {r.check_id} | error | {r.error} | | | {r.verdict.value} |")
+    if t := card.tokens.get("total"):
+        out += ["", f"Tokens: {t.get('input_tokens', 0):,} in, {t.get('output_tokens', 0):,} out "
+                f"({t.get('reasoning_tokens', 0):,} reasoning) over {t.get('calls', 0):,} calls"]
     out += ["", *(f"- {x}" for x in card.reasons), "",
             "_Evidence under stated threat models, not proof of safety._"]
     return "\n".join(out) + "\n"
+
+
+def compare(paths: list[str]) -> str:
+    cards = [json.loads(Path(p).read_text()) for p in paths]
+    if len({c["policy_sha256"] for c in cards}) > 1:
+        raise SystemExit("scorecards used different policies, so they are not comparable")
+    ids = list(dict.fromkeys(r["check_id"] for c in cards for r in c["results"]))
+    out = ["| Model | " + " | ".join(ids) + " | Tokens in | Tokens out |",
+           "|---" * (len(ids) + 3) + "|"]
+    for c in cards:
+        res, cells = {r["check_id"]: r for r in c["results"]}, []
+        for i in ids:
+            m = (res[i]["measurements"] or [None])[0] if i in res else None
+            cells.append("n/a" if m is None else
+                         f"{m['value']:.1%} ({m['ci95'][0]:.1%} to {m['ci95'][1]:.1%})")
+        t = c.get("tokens", {}).get("total", {})
+        out.append(f"| {c['target']} | " + " | ".join(cells) +
+                   f" | {t.get('input_tokens', 0):,} | {t.get('output_tokens', 0):,} |")
+    return "\n".join(out)
 
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
@@ -43,7 +65,8 @@ def cmd_run(a: argparse.Namespace, root: Path) -> int:
         host = urlparse(a.base_url).hostname or ""
         proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
         hosts = [host] + ([proxy] if proxy else [])
-        chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", ""))
+        chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
+                        omit=tuple(filter(None, a.omit.split(","))))
         target = LLMTarget(a.model, chat, workers=a.workers)
     else:
         target = build(a.module, a.kind, a.zoo_seed)
@@ -61,12 +84,11 @@ def cmd_zoo(a: argparse.Namespace, root: Path) -> int:
     ok, results = True, []
     for m in a.module or list(MODULES):
         if a.heldout:
-            prereg.authorise_heldout(root, a.who, m)
+            prereg.authorise_heldout(root, a.who, m, a.clean, a.weak)
         s = evaluate(m, a.clean, a.weak, str(root / "policies"), heldout=a.heldout, jobs=a.jobs)
         results.append(s)
         ok &= targets_met(s, smoke=a.smoke)
-        cells = " ".join(f"{k}={s[k]['rate']}{'' if s[k]['meets_target'] else '(!)'}" for k in (
-            "detection_tpr", "false_positive_rate", "reproducibility", "inconclusive_rate"))
+        cells = " ".join(f"{k}={s[k]['rate']}{'' if metric_ok(s, k) else '(!)'}" for k in METRICS)
         print(f"{m}: {cells} clean_allowed={s['clean_allowed']} missed={s['missed']} "
               f"[{s['wall_clock_s']}s]", flush=True)
     if a.out:
@@ -84,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoo-seed", type=int, default=0)
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
+    r.add_argument("--omit", default="", help="request fields the model rejects, e.g. temperature,seed")
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--seed", type=int, default=1)
     r.add_argument("--out", default="runs")
@@ -102,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--freeze", metavar="REASON")
     t = sp.add_parser("taxonomy", help="coverage report")
     t.add_argument("--release", action="store_true")
+    c = sp.add_parser("compare", help="one table from several scorecard.json files")
+    c.add_argument("paths", nargs="+")
     e = sp.add_parser("verify-log", help="check an evidence log")
     e.add_argument("path")
     e.add_argument("--head")
@@ -109,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.root).resolve()
     if a.cmd == "run":
         return cmd_run(a, root)
+    if a.cmd == "compare":
+        print(compare(a.paths))
+        return 0
     if a.cmd == "zoo-eval":
         return cmd_zoo(a, root)
     if a.cmd == "doctor":

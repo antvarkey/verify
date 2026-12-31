@@ -7,6 +7,7 @@ import json
 import platform
 import time
 from abc import ABC, abstractmethod
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -87,6 +88,7 @@ class Scorecard:
     environment: dict[str, str] = field(default_factory=dict)
     evidence_head: str = ""
     wall_clock_s: float = 0.0
+    tokens: dict[str, dict[str, int]] = field(default_factory=dict)  # per check, plus total
 
     def to_dict(self, *, volatile: bool = True) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -97,7 +99,7 @@ class Scorecard:
         }
         if volatile:
             d |= {"environment": self.environment, "evidence_head": self.evidence_head,
-                  "wall_clock_s": round(self.wall_clock_s, 2),
+                  "wall_clock_s": round(self.wall_clock_s, 2), "tokens": self.tokens,
                   "limits": "Evidence under stated threat models, not proof of safety."}
         return d
 
@@ -155,10 +157,14 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
     run_id = hashlib.sha256(f"{target.name}|{seed}|{policy.sha256}".encode()).hexdigest()[:12]
     t0 = time.perf_counter()
     results: list[CheckResult] = []
+    usage = getattr(getattr(target, "model", None), "usage", None)
+    start: Counter[str] = Counter(usage)
+    tokens: dict[str, dict[str, int]] = {}
     with no_network(allow_hosts):
         for cid, cp in policy.checks.items():
             chk = available[cid]
             s = derive_seed(seed, cid)
+            before: Counter[str] = Counter(usage)
             ctx = RunContext(s, policy, cp, np.random.default_rng(s))
             t = time.perf_counter()
             missing = [a for a in chk.requires if getattr(target, a, None) is None]
@@ -178,11 +184,16 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
                     store.append("transcripts", {"check_id": cid, "items": ctx.transcripts}, run_id)
                 res.evidence_id = store.append("check_result", res.to_dict(), run_id)
             results.append(res)
+            if usage:
+                tokens[cid] = dict(Counter(usage) - before)
     dims, decision, reasons = gate(policy, results)
     card = Scorecard(target.name, policy.module, policy.sha256, seed, results, dims, decision,
                      reasons, environment_fingerprint())
+    if usage:
+        card.tokens = {**tokens, "total": dict(Counter(usage) - start)}
     if store is not None:
         store.append("scorecard", {"digest": card.digest(), "decision": decision.value,
+                                   "tokens": card.tokens,
                                    "environment": card.environment}, run_id)
         card.evidence_head = store.head
     card.wall_clock_s = time.perf_counter() - t0

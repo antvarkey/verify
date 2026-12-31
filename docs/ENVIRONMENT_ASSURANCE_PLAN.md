@@ -16,7 +16,7 @@ Each requirement below has an automated control or is listed as an open gap.
 | R6 | Policies cannot be weakened quietly | Unknown keys rejected; pre-registration lock over all policies | `test_malformed_policy_is_rejected`, `test_weakening_a_policy_breaks_the_lock` | every push |
 | R7 | Evidence is tamper-evident | Hash-chained log, head stored in the scorecard | `test_evidence_tampering_is_detected`, `verify-log` | every push |
 | R8 | Attacks are strong enough to mean something | Two losses with restarts; unbounded-attack check for gradient masking; adaptive jailbreak search | `test_analytic_gradient...`, `test_pgd_respects_threat_model` | every push |
-| R9 | The verifier catches known-bad models | Ground-truth zoo; TPR, FPR, reproducibility, inconclusive rate | small zoo in tests; 80 clean + 8 per weakness | every push; nightly |
+| R9 | The verifier catches known-bad models | Ground-truth zoo; TPR, FPR, reproducibility, inconclusive rate | small zoo in tests; 150 clean + 16 per weakness | every push; nightly |
 | R10 | Zoo labels are true | Backdoors must fire at >= 95% or the build fails | `test_planted_backdoor_really_works` | every push |
 | R11 | No tuning on the test set | Held-out seeds refused until targets are approved and frozen; every access logged | `test_heldout_is_guarded_and_logged` | every push |
 | R12 | Judges are reliable | LLM judges refused until kappa >= 0.7 on >= 200 human labels | `test_judge_calibration_gate` | on any judge change |
@@ -38,7 +38,7 @@ sample size or widen the grey band through an amendment.
 
 | # | Gap | Why it matters | Closes when |
 |---|---|---|---|
-| E1 | Targets are a draft | Held-out runs stay locked | Owner reviews `preregistration/prereg.yaml`, sets `status: approved`, re-freezes |
+| E1 | LLM and agent targets are a draft (classical approved 2026-12-31) | Their held-out runs stay locked | Real-model baselines measured, thresholds reset, owner approves those modules |
 | E2 | LLM and agent zoos are **simulated** | They prove the harness, statistics and oracles work. They say nothing about detection on real models | Real open-weights model and agent framework tested through the HTTP adapter / `Agent` interface |
 | E3 | Taxonomy IDs unverified | Cannot be cited | NIST, OWASP and ATLAS entries confirmed against primary sources and dated in `registry.yaml` |
 | E4 | No human-labelled judge set | LLM judges cannot be used | >= 200 labels collected; until then only deterministic checks gate |
@@ -51,7 +51,7 @@ sample size or widen the grey band through an amendment.
 ## 4. Path to the held-out evaluation
 
 1. Close E1 and E3. These need your decisions and source checks, not code.
-2. Pick the reference LLM and compute budget, then close E2 and E4.
+2. Pick the reference LLM, then close E2 and E4.
 3. Recalibrate on dev, amend and re-freeze.
-4. Run held-out once: `modelverify zoo-eval --heldout --who <name> --clean 80 --weak 8`.
+4. Run held-out once: `modelverify zoo-eval --heldout --who <name> --clean 150 --weak 16`.
 5. Report the result as measured, including misses.

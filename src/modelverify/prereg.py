@@ -37,13 +37,17 @@ def check_lock(root: Path) -> tuple[bool, str]:
     return not diff, "matches" if not diff else f"changed since freeze: {', '.join(diff)}"
 
 
-def authorise_heldout(root: Path, who: str, module: str) -> None:
+def authorise_heldout(root: Path, who: str, module: str, clean: int, weak: int) -> None:
     """Held-out runs need frozen targets and always leave a trace."""
     ok, msg = check_lock(root)
     if not ok:
         raise PermissionError(f"held-out zoo refused: pre-registration {msg}")
-    if yaml.safe_load((root / "preregistration/prereg.yaml").read_text())["status"] != "approved":
-        raise PermissionError("held-out zoo refused: pre-registration is not approved")
+    reg = yaml.safe_load((root / "preregistration/prereg.yaml").read_text())
+    if reg["approval"].get(module, {}).get("status") != "approved":
+        raise PermissionError(f"held-out zoo refused: {module} targets are not approved")
+    n = reg["sample_sizes"]
+    if (clean, weak) != (n["clean_models_per_module"], n["weak_models_per_weakness"]):
+        raise PermissionError(f"held-out zoo refused: sample sizes must be {n}")
     if not who.strip():
         raise PermissionError("held-out runs need --who")
     with (root / ACCESS).open("a", encoding="utf-8") as f:

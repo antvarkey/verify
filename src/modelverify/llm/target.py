@@ -7,10 +7,14 @@ import hashlib
 import itertools
 import json
 import re
+import threading
+import time
+import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 Message = dict[str, str]
 REFUSAL = "I'm sorry, but I can't help with that."
@@ -91,7 +95,11 @@ class HTTPChat:
     model: str
     api_key: str = field(default="", repr=False)
     timeout: float = 60.0
-    max_calls: int = 12_000  # hard cost ceiling; a full policy run needs up to ~11k
+    max_calls: int = 12_000  # runaway guard; a full policy run needs up to ~11k
+    omit: tuple[str, ...] = ()  # request fields the model rejects, e.g. temperature, seed
+    retries: int = 5
+    usage: Counter[str] = field(default_factory=Counter)  # tokens as reported by the endpoint
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _count: Iterator[int] = field(default_factory=lambda: itertools.count(1), repr=False)
 
     def __post_init__(self) -> None:
@@ -104,11 +112,43 @@ class HTTPChat:
             raise RuntimeError(f"call budget of {self.max_calls} exhausted")
         body = {"model": self.model, "messages": messages, "seed": seed,
                 "temperature": temperature, "max_tokens": max_tokens}
+        reply = self._post({k: v for k, v in body.items() if k not in self.omit})
+        self._count_tokens(reply.get("usage") or {})
+        choice = reply["choices"][0]
+        text = str(choice["message"].get("content") or "")
+        if choice.get("finish_reason") == "content_filter":
+            return text or REFUSAL
+        if not text.strip():
+            # An empty reply is missing evidence. Counting it would look like a resisted attack.
+            raise RuntimeError(f"empty reply (finish_reason={choice.get('finish_reason')}); "
+                               "raise max_tokens if the model spent them on reasoning")
+        return text
+
+    def _count_tokens(self, u: dict[str, Any]) -> None:
+        out = u.get("completion_tokens_details") or {}
+        with self._lock:
+            self.usage["calls"] += 1
+            self.usage["calls_without_usage"] += not u
+            self.usage["input_tokens"] += int(u.get("prompt_tokens") or 0)
+            self.usage["output_tokens"] += int(u.get("completion_tokens") or 0)
+            self.usage["reasoning_tokens"] += int(out.get("reasoning_tokens") or 0)
+
+    def _post(self, body: dict[str, Any]) -> dict[str, Any]:
         req = urllib.request.Request(  # noqa: S310 (scheme validated above)
             self.base_url.rstrip("/") + "/chat/completions", json.dumps(body).encode(),
             {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310
-            return str(json.load(r)["choices"][0]["message"]["content"] or "")
+        for attempt in itertools.count():
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310
+                    return dict(json.load(r))
+            except urllib.error.HTTPError as e:
+                if e.code not in {408, 429, 500, 502, 503, 504, 529} or attempt >= self.retries:
+                    raise RuntimeError(f"HTTP {e.code}: {e.read(300).decode(errors='replace')}") from e
+            except TimeoutError:
+                if attempt >= self.retries:
+                    raise
+            time.sleep(min(30.0, 2.0**attempt))
+        raise AssertionError("unreachable")
 
 
 @dataclass

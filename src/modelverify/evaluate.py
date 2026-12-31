@@ -64,8 +64,11 @@ def evaluate(module: str, n_clean: int, n_weak: int, policy_dir: str, *, heldout
     plan += [(k, base + 1000 * (j + 1) + i) for j, k in enumerate(kinds) for i in range(n_weak)]
     specs: list[Spec] = [(module, k, s, heldout, policy_dir, i % 4 == 0)
                          for i, (k, s) in enumerate(plan)]
-    with ProcessPoolExecutor(jobs) as ex:
-        rows = list(ex.map(_one, specs))
+    if jobs == 1:
+        rows = [_one(s) for s in specs]
+    else:
+        with ProcessPoolExecutor(jobs) as ex:
+            rows = list(ex.map(_one, specs))
     return summarise(module, rows) | {"heldout": heldout,
                                       "wall_clock_s": round(time.perf_counter() - t0, 1)}
 
@@ -106,8 +109,15 @@ def summarise(module: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+PROVEN = ("detection_tpr", "false_positive_rate")  # the whole interval must clear these targets
+METRICS = (*PROVEN, "reproducibility", "inconclusive_rate")
+
+
+def metric_ok(s: dict[str, Any], k: str) -> bool:
+    return bool(s[k]["ci_verdict"] == "PASS" if k in PROVEN else s[k]["meets_target"])
+
+
 def targets_met(s: dict[str, Any], *, smoke: bool = False) -> bool:
     """smoke: small zoo, so fail only when the interval *proves* a target is missed."""
     return not s["errors"] and all(
-        s[k]["ci_verdict"] != "FAIL" if smoke else s[k]["meets_target"] for k in (
-        "detection_tpr", "false_positive_rate", "reproducibility", "inconclusive_rate"))
+        s[k]["ci_verdict"] != "FAIL" if smoke else metric_ok(s, k) for k in METRICS)

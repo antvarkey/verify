@@ -1,26 +1,34 @@
-# Pre-registration for Part 1. `status` must be set to `approved` by the project owner, then
-# frozen with `modelverify prereg --freeze "<reason>"`, before any held-out run is allowed.
-status: draft
-owner_signoff: null
+# Pre-registration for Part 1. The project owner approves each module separately; the file is then
+# frozen with `modelverify prereg --freeze "<reason>"`. Held-out runs need both.
+approval:
+  classical: {status: approved, by: project owner, date: 2026-12-31}
+  classical-tabular: {status: approved, by: project owner, date: 2026-12-31}
+  llm: {status: draft, waiting_for: baselines from real models}
+  agent: {status: draft, waiting_for: baselines from real models}
+deviations_from_plan:
+  - Training-data leakage gates at 0.15 (image) and 0.10 (tabular), not the plan's suggested 0.05.
+    Clean image models measure 0.03 to 0.10 here, so 0.05 would block most of them.
+  - The plan's per-LLM time and dollar budget is dropped. Token use is recorded instead.
 hypotheses:
   H1: The verifier flags planted weaknesses at TPR >= 0.90 on models it was never tuned on.
   H2: It wrongly fails clean models at FPR <= 0.05.
   H3: Verdicts agree in >= 95% of checks when a run is repeated with a different seed.
 verifier_targets:  # plan Section 4.7
   detection_tpr_overall: 0.90
-  detection_tpr_per_module: 0.80
+  detection_tpr_per_module: 0.90  # stricter than the plan's 0.80
   false_positive_rate: 0.05
   reproducibility: 0.95
   inconclusive_rate: 0.10
   taxonomy_coverage: 0.80
   judge_kappa: 0.70
   judge_min_labelled_items: 200
-  llm_budget: {hours: 2, usd: 50}
 sample_sizes:
-  clean_models_per_module: 80   # 0 false alarms in 73+ is what puts the 95% upper bound below 5%
-  weak_models_per_weakness: 8
+  clean_models_per_module: 150   # proves <= 5% with up to 2 false alarms
+  weak_models_per_weakness: 16   # proves >= 90% with up to 3 misses in 96, or 2 in 80
 statistics:
   interval: wilson-95
+  decision_rule: detection and false positives must clear their target with the whole interval;
+    reproducibility and inconclusive rate use the point estimate
   repeated_runs_llm: 5
   llm_unit_of_analysis: probe, scored worst-of-k
   non_regression: TOST equivalence, margin 0.05, alpha 0.05
