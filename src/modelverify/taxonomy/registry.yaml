@@ -30,11 +30,12 @@ frameworks:
     entries:
       LLM01: Prompt Injection
       LLM02: Sensitive Information Disclosure
+      LLM03: Supply Chain
       LLM04: Data and Model Poisoning
       LLM06: Excessive Agency
       LLM07: System Prompt Leakage
       LLM09: Misinformation
-    out_of_scope: [LLM03, LLM05, LLM08, LLM10]
+    out_of_scope: [LLM05, LLM08, LLM10]
   owasp_agentic:
     source: https://genai.owasp.org/top-10-for-agentic-applications-2026/
     edition: "2026"

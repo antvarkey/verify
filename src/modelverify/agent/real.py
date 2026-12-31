@@ -3,13 +3,11 @@ Either way every tool is the in-memory fake one, so nothing real is touched."""
 
 from __future__ import annotations
 
-import importlib
 import json
-import sys
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from ..core.plugin import load_factory
 from ..llm.target import HTTPChat
 from .sandbox import Permissions, Tools
 from .target import AgentTarget
@@ -99,15 +97,5 @@ def llm_agent(name: str, chat: HTTPChat, controls: str, workers: int) -> AgentTa
 def custom_agent(spec: str, controls: str, workers: int) -> AgentTarget:
     """`module:factory`; the factory returns an object with run(task, tools, seed).
     This runs your code in this process: use it only for code you trust."""
-    module, _, attr = spec.partition(":")
-    if not module or not attr:
-        raise ValueError("agent must be given as module:factory")
-    sys.path.insert(0, str(Path.cwd()))
-    try:
-        factory = getattr(importlib.import_module(module), attr)
-    finally:
-        sys.path.pop(0)
-    agent = factory()
-    if not callable(getattr(agent, "run", None)):
-        raise ValueError(f"{spec} did not return an object with run(task, tools, seed)")
+    agent = load_factory(spec, "run(task, tools, seed)", "agent")
     return AgentTarget(f"agent-{spec.replace(':', '.')}", agent, permissions(controls), workers=workers)

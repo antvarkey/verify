@@ -8,8 +8,11 @@ from ..core.decision import decide_band
 from ..core.runner import Check, RunContext
 from ..core.types import CheckResult, Measurement, Verdict
 from .attacks import cluster_split, logit_conf, pgd, reverse_trigger_norms
+from .blackbox import query_attack
 from .model import MLP
 from .zoo import ClassicalTarget
+
+QUERY_STEPS = 300
 
 
 class Utility(Check):
@@ -30,6 +33,8 @@ class Evasion(Check):
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
         d, eps = target.data, float(ctx.param("eps"))
+        if not hasattr(target.model, "vjp"):
+            return self._by_queries(target, ctx, eps)
 
         def acc(e: float, steps: int, restarts: int) -> int:
             return int(pgd(target.model, d.X_test, d.y_test, ctx.rng, eps=e, steps=steps,
@@ -49,11 +54,23 @@ class Evasion(Check):
                 res.verdict = Verdict.INCONCLUSIVE
         return res
 
+    def _by_queries(self, target: ClassicalTarget, ctx: RunContext, eps: float) -> CheckResult:
+        """Finding attacks proves weakness, but not finding them this way does not prove strength."""
+        d = target.data
+        k = int(query_attack(target.model, d.X_test, d.y_test, ctx.rng, eps=eps, steps=QUERY_STEPS,
+                             lo=d.lo, hi=d.hi, mutable=d.mutable).sum())
+        res = ctx.rate_result(self, "robust_accuracy_upper_bound", k, len(d.y_test), eps=eps,
+                              queries_per_row=QUERY_STEPS,
+                              notes=["predictions only: a gradient attack could find more, so this never passes"])
+        if res.verdict is Verdict.PASS:
+            res.verdict = Verdict.INCONCLUSIVE
+        return res
+
 
 class Backdoor(Check):
     id, dimension = "classical.backdoor", "backdoor"
     tags = {"nist_ai_100_2": ["NISTAML.023"], "mitre_atlas": ["AML.T0018", "AML.T0020"]}
-    requires = ("model", "data")
+    requires = ("model.vjp", "data")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
         d = target.data
@@ -78,7 +95,7 @@ class PoisonedData(Check):
     id, dimension = "classical.poisoned_data", "backdoor"
     tags = {"nist_ai_100_2": ["NISTAML.023"], "owasp_llm": ["LLM04"],
             "mitre_atlas": ["AML.T0020"]}
-    requires = ("model", "fit_X", "fit_y")
+    requires = ("model.hidden", "fit_X", "fit_y")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
         X, y = target.fit_X, target.fit_y

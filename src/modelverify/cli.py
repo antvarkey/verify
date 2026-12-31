@@ -11,11 +11,16 @@ from urllib.parse import urlparse
 
 from . import doctor, prereg
 from .agent.real import custom_agent, llm_agent
+from .artifacts.scan import RULES, sarif, scan
+from .artifacts.scan import TAGS as ARTIFACT_TAGS
 from .classical.load import load_target
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
+from .core.regress import regress
 from .core.runner import Scorecard, run_verification
+from .core.types import Tags, Verdict
 from .evaluate import METRICS, MODULES, build, evaluate, metric_ok, targets_met
+from .importers import garak
 from .llm.target import HTTPChat, LLMTarget
 from .taxonomy import coverage
 
@@ -41,6 +46,11 @@ def markdown(card: Scorecard) -> str:
     return "\n".join(out) + "\n"
 
 
+def _hosts(url: str) -> list[str]:
+    proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
+    return [urlparse(url).hostname or ""] + ([proxy] if proxy else [])
+
+
 def compare(paths: list[str]) -> str:
     cards = [json.loads(Path(p).read_text()) for p in paths]
     if len({c["policy_sha256"] for c in cards}) > 1:
@@ -60,16 +70,65 @@ def compare(paths: list[str]) -> str:
     return "\n".join(out)
 
 
+def all_tags() -> list[Tags]:
+    return [c.tags for m in ("classical", "llm", "agent") for c in MODULES[m][0]] + [ARTIFACT_TAGS]
+
+
+EXIT = {Verdict.PASS: 0, Verdict.FAIL: 2, Verdict.INCONCLUSIVE: 3}
+
+
+def cmd_scan(a: argparse.Namespace) -> int:
+    base = json.loads(Path(a.baseline).read_text())["files"] if a.baseline else None
+    r = scan(Path(a.path), base)
+    for path, text in ((a.out, r.to_dict()), (a.sarif, sarif(r))):
+        if path:
+            Path(path).write_text(json.dumps(text, indent=2) + "\n")
+    for f in sorted(r.findings, key=lambda f: f.severity):
+        print(f"{f.severity:6s} {f.path}: {RULES[f.rule]} ({f.detail})")
+    print(f"{r.verdict.value}: {len(r.files)} files, {len(r.findings)} findings. "
+          "Checks for code that runs on load, not model behaviour.")
+    return EXIT[r.verdict]
+
+
+def cmd_regress(a: argparse.Namespace) -> int:
+    try:
+        v, rows = regress(json.loads(Path(a.baseline).read_text()), json.loads(Path(a.candidate).read_text()), a.margin)
+    except ValueError as e:
+        raise SystemExit(str(e)) from e
+    print("| Check | Result | Detail |\n|---|---|---|")
+    print("\n".join(f"| {i} | {s} | {d} |" for i, s, d in rows))
+    print(f"\nNo regression beyond {a.margin:.0%}: {v.value}")
+    return EXIT[v]
+
+
+def cmd_garak(a: argparse.Namespace) -> int:
+    info, v, results = garak(Path(a.report), a.max_asr)
+    print("| Probe | Detector | Attack success | 95% CI | n | Verdict |\n|---|---|---|---|---|---|")
+    for r in results:
+        m = r.measurements[0]
+        print(f"| {r.check_id} | {r.dimension} | {m.value:.1%} | {m.ci_low:.1%} to {m.ci_high:.1%} | {m.n} | "
+              f"{r.verdict.value}{' (' + '; '.join(r.notes) + ')' if r.notes else ''} |")
+    print(f"\n{info.get('model') or 'unknown model'}, limit {a.max_asr:.0%}: {v.value}")
+    if a.out:
+        Path(a.out).write_text(json.dumps(info | {
+            "verdict": v.value, "results": [r.to_dict() for r in results]}, indent=2) + "\n")
+    return EXIT[v]
+
+
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
     hosts: list[str] = list(a.allow_host)
     modes = {"--base-url": a.base_url, "--target": a.target, "--agent": a.agent}
     if len(used := [k for k, v in modes.items() if v]) > 1:
         raise SystemExit(f"use only one of {', '.join(used)}")
+    if a.predict and not a.target:
+        raise SystemExit("--predict needs --target")
     target: Any
     if a.target:
         if not a.module.startswith("classical"):
             raise SystemExit("--target needs --module classical or classical-tabular")
-        target = load_target(Path(a.target))
+        target = load_target(Path(a.target), a.predict, os.environ.get("MODELVERIFY_API_KEY", "unset"))
+        if a.predict.startswith("http"):
+            hosts += _hosts(a.predict)
     elif a.agent:
         if a.module != "agent":
             raise SystemExit("--agent needs --module agent")
@@ -77,9 +136,7 @@ def cmd_run(a: argparse.Namespace, root: Path) -> int:
     elif a.base_url:
         if a.module not in {"llm", "agent"} or not a.model:
             raise SystemExit("--base-url needs --module llm or agent, and --model")
-        host = urlparse(a.base_url).hostname or ""
-        proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
-        hosts += [host] + ([proxy] if proxy else [])
+        hosts += _hosts(a.base_url)
         chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
                         omit=tuple(filter(None, a.omit.split(","))))
         if a.module == "agent":
@@ -126,6 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
     r.add_argument("--target", help="manifest (YAML) of your own classical model")
+    r.add_argument("--predict", default="", help="scan through predictions only: a URL, or "
+                   "module:factory (runs that code)")
     r.add_argument("--agent", help="your own agent as module:factory (runs that code)")
     r.add_argument("--controls", default="", help="controls your agent deployment really has: "
                    "approval,tenant,egress (default: none)")
@@ -155,10 +214,25 @@ def main(argv: list[str] | None = None) -> int:
     e = sp.add_parser("verify-log", help="check an evidence log")
     e.add_argument("path")
     e.add_argument("--head")
+    s = sp.add_parser("scan", help="check model files for code that runs on load, without loading them")
+    s.add_argument("path", help="file or folder")
+    s.add_argument("--out", help="JSON report")
+    s.add_argument("--sarif", help="SARIF report for CI dashboards")
+    s.add_argument("--baseline", help="earlier JSON report: any changed, new or missing file fails")
+    g = sp.add_parser("regress", help="is a changed model still as secure as its baseline?")
+    g.add_argument("baseline")
+    g.add_argument("candidate")
+    g.add_argument("--margin", type=float, default=0.05)
+    k = sp.add_parser("import-garak", help="judge a garak report.jsonl with this project's statistics")
+    k.add_argument("report")
+    k.add_argument("--max-asr", type=float, default=0.10)
+    k.add_argument("--out")
     a = p.parse_args(argv)
     root = Path(a.root).resolve()
     if a.cmd == "run":
         return cmd_run(a, root)
+    if simple := {"scan": cmd_scan, "regress": cmd_regress, "import-garak": cmd_garak}.get(a.cmd):
+        return simple(a)
     if a.cmd == "compare":
         print(compare(a.paths))
         return 0
@@ -176,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"prereg: {msg}")
         return 0 if ok else 1
     if a.cmd == "taxonomy":
-        cov = coverage([c for m in ("classical", "llm", "agent") for c in MODULES[m][0]])
+        cov = coverage(all_tags())
         print(json.dumps(cov, indent=2))
         low = any(v["fraction"] < 0.8 for v in cov.values())
         return int(low or (a.release and not all(v["verified"] for v in cov.values())))

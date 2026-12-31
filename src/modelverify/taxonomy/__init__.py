@@ -5,14 +5,14 @@ from typing import Any
 
 import yaml
 
-from ..core.runner import Check
+from ..core.types import Tags
 
 
-def coverage(checks: list[Check]) -> dict[str, Any]:
+def coverage(tags: list[Tags]) -> dict[str, Any]:
     reg = yaml.safe_load(files(__package__).joinpath("registry.yaml").read_text())["frameworks"]
     out: dict[str, Any] = {}
     for fw, spec in reg.items():
-        tagged = {t for c in checks for t in c.tags.get(fw, [])}
+        tagged = {t for c in tags for t in c.get(fw, [])}
         if unknown := tagged - set(spec["entries"]):
             raise ValueError(f"{fw}: checks use tags missing from the registry: {sorted(unknown)}")
         hit = [e for e in spec["entries"] if e in tagged]

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from sklearn.datasets import load_digits, make_classification
@@ -33,7 +34,7 @@ class Data:
 class QueryAPI:
     """What an external attacker sees. Budget enforcement lives here."""
 
-    def __init__(self, model: MLP, max_queries: int | None, soft: bool) -> None:
+    def __init__(self, model: Any, max_queries: int | None, soft: bool) -> None:
         self.model, self.max_queries, self.soft, self.used = model, max_queries, soft, 0
 
     def query(self, X: Array) -> Array:
@@ -41,15 +42,15 @@ class QueryAPI:
             X = X[: max(0, self.max_queries - self.used)]
         self.used += len(X)
         P = self.model.predict_proba(X)
-        return P if self.soft else np.asarray(np.eye(P.shape[1])[P.argmax(1)])
+        return np.asarray(P) if self.soft else np.asarray(np.eye(P.shape[1])[P.argmax(1)])
 
 
 @dataclass
 class ClassicalTarget:
     name: str
-    model: MLP
+    model: Any  # MLP (gradients and activations available) or QueryModel (predictions only)
     data: Data
-    train: Callable[[Array, Array, int], MLP] | None  # declared recipe, used for shadow models
+    train: Callable[[Array, Array, int], Any] | None  # declared recipe, used for shadow models
     reference_sha256: str | None
     api: Callable[[], QueryAPI]
     weakness: str | None = None  # ground truth: dimension expected to FAIL

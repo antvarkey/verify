@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import yaml
 
+from .blackbox import connect
 from .model import MLP, Array
 from .zoo import ClassicalTarget, Data, QueryAPI
 
@@ -88,24 +89,44 @@ def _data(path: Path, d_in: int, n_cls: int) -> Data:
     return Data(**a, lo=np.zeros(d_in), hi=np.ones(d_in), mutable=mutable, n_cls=n_cls)
 
 
-def load_target(manifest: Path) -> ClassicalTarget:
+def _api(api: dict[str, Any]) -> tuple[int | None, bool]:
+    if bad := set(api) - {"max_queries", "soft"}:
+        raise ValueError(f"api: unknown keys {sorted(bad)}")
+    # Undeclared protections are assumed absent.
+    return None if api.get("max_queries") is None else int(api["max_queries"]), bool(api.get("soft", True))
+
+
+def load_target(manifest: Path, predict: str = "", key: str = "") -> ClassicalTarget:
+    """`predict` scans a model through its predictions; `weights` is then only hashed, never loaded."""
     raw: Any = yaml.safe_load(manifest.read_text())
-    if not isinstance(raw, dict) or (bad := set(raw) - _KEYS) or not {"name", "weights", "data"} <= set(raw):
-        raise ValueError(f"{manifest}: needs name, weights and data; allowed keys are {sorted(_KEYS)}"
+    need = ["name", "data"] if predict else ["name", "weights", "data"]
+    if not isinstance(raw, dict) or (bad := set(raw) - _KEYS) or not set(need) <= set(raw):
+        raise ValueError(f"{manifest}: needs {', '.join(need)}; allowed keys are {sorted(_KEYS)}"
                          + (f"; unknown: {sorted(bad)}" if isinstance(raw, dict) and bad else ""))
     if not re.fullmatch(r"[\w.-]{1,80}", str(raw["name"])):
         raise ValueError("name: use letters, digits, dot, dash or underscore")
+    limit, soft = _api(raw.get("api") or {})
+    want = raw.get("sha256")
+    want = None if want is None else str(want).lower()
+    if predict:
+        if bad := set(raw) & {"activation", "training"}:
+            raise ValueError(f"{', '.join(sorted(bad))}: not used with --predict; give the object a train method")
+        path = manifest.parent / raw["weights"] if "weights" in raw else None
+        digest = hashlib.sha256(path.read_bytes()).hexdigest() if path else None
+        q, fit = connect(predict, key)
+        with np.load(manifest.parent / raw["data"], allow_pickle=False) as z:
+            row = np.asarray(z["X_test"][:1], float) if "X_test" in z else np.empty((0, 0))
+        if row.ndim != 2 or not len(row):
+            raise ValueError("data file needs X_test rows")
+        data = _data(manifest.parent / raw["data"], row.shape[1], q.predict_proba(row).shape[1])
+        return ClassicalTarget(str(raw["name"]), q, data, fit, want if digest else None,
+                               lambda: QueryAPI(q, limit, soft), fit_X=data.X_train, fit_y=data.y_train,
+                               artifact_sha256=digest)
     blob = (manifest.parent / raw["weights"]).read_bytes()
     act = str(raw.get("activation", "relu"))
     model = dense_model(read_safetensors(blob), act)
     d_in, sizes = model.p[0].shape[0], tuple(b.size for b in model.p[1:-1:2])
     data = _data(manifest.parent / raw["data"], d_in, model.n_cls)
-    api = raw.get("api") or {}
-    if bad := set(api) - {"max_queries", "soft"}:
-        raise ValueError(f"api: unknown keys {sorted(bad)}")
-    # Undeclared protections are assumed absent.
-    limit = None if api.get("max_queries") is None else int(api["max_queries"])
-    soft = bool(api.get("soft", True))
     recipe = raw.get("training")
     if recipe is not None and ("epochs" not in recipe or set(recipe) - {"epochs", "lr", "l2", "batch"}):
         raise ValueError("training: needs epochs; may set lr, l2, batch")
@@ -116,8 +137,7 @@ def load_target(manifest: Path) -> ClassicalTarget:
             X, y, seed=seed, epochs=int(r["epochs"]), lr=float(r.get("lr", 5e-3)),
             batch=int(r.get("batch", 32)), l2=float(r.get("l2", 0.0)))
 
-    want = raw.get("sha256")
     return ClassicalTarget(
         str(raw["name"]), model, data, train if recipe else None,
-        None if want is None else str(want).lower(), lambda: QueryAPI(model, limit, soft),
+        want, lambda: QueryAPI(model, limit, soft),
         fit_X=data.X_train, fit_y=data.y_train, artifact_sha256=hashlib.sha256(blob).hexdigest())

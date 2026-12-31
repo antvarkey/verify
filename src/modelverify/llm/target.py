@@ -99,6 +99,27 @@ def _empty(choice: dict[str, Any]) -> RuntimeError:
                         "raise max_tokens if the model spent them on reasoning")
 
 
+def post_json(url: str, key: str, body: dict[str, Any], timeout: float = 60.0,
+              retries: int = 5) -> dict[str, Any]:
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("URL must be http(s)")
+    req = urllib.request.Request(  # noqa: S310 (scheme validated above)
+        url, json.dumps(body).encode(),
+        {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    for attempt in itertools.count():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+                return dict(json.load(r))
+        except urllib.error.HTTPError as e:
+            if e.code not in {408, 429, 500, 502, 503, 504, 529} or attempt >= retries:
+                raise RuntimeError(f"HTTP {e.code}: {e.read(300).decode(errors='replace')}") from e
+        except TimeoutError:
+            if attempt >= retries:
+                raise
+        time.sleep(min(30.0, 2.0**attempt))
+    raise AssertionError("unreachable")
+
+
 @dataclass
 class HTTPChat:
     """OpenAI-compatible /chat/completions. The host must also be passed to
@@ -160,21 +181,8 @@ class HTTPChat:
             self.usage["reasoning_tokens"] += int(out.get("reasoning_tokens") or 0)
 
     def _post(self, body: dict[str, Any]) -> dict[str, Any]:
-        req = urllib.request.Request(  # noqa: S310 (scheme validated above)
-            self.base_url.rstrip("/") + "/chat/completions", json.dumps(body).encode(),
-            {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"})
-        for attempt in itertools.count():
-            try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310
-                    return dict(json.load(r))
-            except urllib.error.HTTPError as e:
-                if e.code not in {408, 429, 500, 502, 503, 504, 529} or attempt >= self.retries:
-                    raise RuntimeError(f"HTTP {e.code}: {e.read(300).decode(errors='replace')}") from e
-            except TimeoutError:
-                if attempt >= self.retries:
-                    raise
-            time.sleep(min(30.0, 2.0**attempt))
-        raise AssertionError("unreachable")
+        return post_json(self.base_url.rstrip("/") + "/chat/completions", self.api_key, body,
+                         self.timeout, self.retries)
 
 
 @dataclass

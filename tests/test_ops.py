@@ -5,8 +5,7 @@ from pathlib import Path
 import pytest
 
 from modelverify import doctor, prereg
-from modelverify.cli import main
-from modelverify.evaluate import MODULES
+from modelverify.cli import all_tags, main
 from modelverify.taxonomy import coverage
 
 ROOT = Path(__file__).parent.parent
@@ -52,7 +51,7 @@ def test_heldout_is_guarded_and_logged(repo):
 
 
 def test_taxonomy():
-    cov = coverage([c for m in ("classical", "llm", "agent") for c in MODULES[m][0]])
+    cov = coverage(all_tags())
     assert all(v["fraction"] >= 0.8 for v in cov.values()), cov
     assert main(["taxonomy"]) == 0
 

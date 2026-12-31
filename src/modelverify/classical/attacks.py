@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from .model import MLP, Array, softmax
@@ -59,7 +61,7 @@ def reverse_trigger_norms(model: MLP, X: Array, rng: np.random.Generator, *, ste
     return norms
 
 
-def logit_conf(model: MLP, X: Array, y: Array) -> Array:
+def logit_conf(model: Any, X: Array, y: Array) -> Array:
     p = np.clip(model.predict_proba(X)[np.arange(len(y)), y], 1e-9, 1 - 1e-9)
     return np.asarray(np.log(p) - np.log1p(-p))
 

@@ -20,6 +20,7 @@ Each requirement below has an automated control or is listed as an open gap.
 | R10 | Zoo labels are true | Backdoors must fire at >= 95% or the build fails | `test_planted_backdoor_really_works` | every push |
 | R11 | No tuning on the test set | Held-out seeds refused until targets are approved and frozen; every access logged | `test_heldout_is_guarded_and_logged` | every push |
 | R12 | Judges are reliable | LLM judges refused until kappa >= 0.7 on >= 200 human labels | `test_judge_calibration_gate` | on any judge change |
+| R14 | Model files are checked without running them | Opcode, header and archive parsing; allowlist, so unknown content never passes | `test_scanner_verdicts`, `test_decoy_really_is_dangerous` | every push |
 | R13 | Coverage is mapped and sources are real | Tags must exist in the registry; `taxonomy --release` fails while anything is unverified | `modelverify taxonomy` | every push; release |
 
 ## 2. Test cadence
@@ -42,12 +43,13 @@ sample size or widen the grey band through an amendment.
 | E2 | LLM and agent zoos are **simulated** | They prove the harness, statistics and oracles work. They say nothing about detection on real models | Real open-weights model and agent framework tested through the HTTP adapter / `Agent` interface |
 | E3 | Closed 2026-12-31. NIST, OWASP and ATLAS IDs confirmed at source and dated in `registry.yaml` | `taxonomy --release` passes | Re-check when a framework publishes a new edition |
 | E4 | No human-labelled judge set | LLM judges cannot be used | >= 200 labels collected; until then only deterministic checks gate |
-| E5 | No filesystem isolation (containers excluded by decision) | Hostile model code could read or change local files | **Do not load untrusted model files or code.** Weights only, or use a disposable VM |
+| E5 | No filesystem isolation (containers excluded by decision) | Hostile model code could read or change local files | **Do not load untrusted model files or code.** Scan first, weights only, or use a disposable VM |
 | E6 | Closed 2026-12-31. Tabular backdoors are planted in the zoo and found by clustering training data | Needs the true training data; a scan without it is inconclusive | - |
 | E7 | Classical zoo is small-scale (8x8 digits, synthetic tabular, small MLPs) | Results do not transfer to CIFAR-scale ResNets | ResNet/CIFAR-10 zoo with AutoAttack and RobustBench baselines; needs GPU |
 | E8 | Images still use one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it. Clustering did not separate image backdoors on dev, so it was not added | A second image detector that works on dev |
 | E9 | Partly closed. Grounding check built on synthetic sources | Says nothing about a real retrieval pipeline | Tested on a real RAG target |
-| E10 | Closed for dense networks, LLM endpoints and agents ([guide](SCANNING.md)). Convolutional, tree and ONNX models are not loadable | They cannot be scanned yet | Loaders added with E7 |
+| E10 | Closed for dense networks, LLM endpoints and agents ([guide](SCANNING.md)). Other classifiers are scanned through predictions only | They can be blocked but never cleared: no gradient attack or backdoor check | White-box loaders added with E7 |
+| E11 | File scanner measured only on cases written alongside it and a few genuine files | Its miss rate on real malicious uploads is unknown | Run on an independent malicious-model corpus |
 
 ## 4. Path to the held-out evaluation
 

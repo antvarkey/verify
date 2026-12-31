@@ -65,11 +65,17 @@ class RunContext:
                            out_notes)
 
 
+def _get(obj: Any, dotted: str) -> Any:
+    for part in dotted.split("."):
+        obj = getattr(obj, part, None)
+    return obj
+
+
 class Check(ABC):
     id: str
     dimension: str
     tags: Tags = {}
-    requires: tuple[str, ...] = ()  # attributes the target must expose (non-None)
+    requires: tuple[str, ...] = ()  # attributes the target must expose (non-None); may be dotted
 
     @abstractmethod
     def run(self, target: Any, ctx: RunContext) -> CheckResult: ...
@@ -167,7 +173,7 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
             before: Counter[str] = Counter(usage)
             ctx = RunContext(s, policy, cp, np.random.default_rng(s))
             t = time.perf_counter()
-            missing = [a for a in chk.requires if getattr(target, a, None) is None]
+            missing = [a for a in chk.requires if _get(target, a) is None]
             if missing:
                 res = CheckResult(cid, chk.dimension, Verdict.INCONCLUSIVE, tags=chk.tags, seed=s,
                                   error=f"target lacks capability: {', '.join(missing)}")
