@@ -1,9 +1,10 @@
-"""Small numpy MLP with analytic input gradients, so white-box attacks run in
+"""Small numpy MLP (any depth, ReLU or tanh) with analytic input gradients, so white-box attacks run in
 milliseconds on CPU. Larger models plug in by exposing the same methods."""
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 from collections.abc import Callable
 from typing import Any
 
@@ -19,14 +20,41 @@ def softmax(z: Array) -> Array:
 
 
 class MLP:
-    def __init__(self, d_in: int, hidden: int, n_cls: int, seed: int) -> None:
+    def __init__(self, d_in: int, hidden: int | tuple[int, ...], n_cls: int, seed: int,
+                 activation: str = "relu") -> None:
+        if activation not in {"relu", "tanh"}:
+            raise ValueError(f"unsupported activation {activation!r}")
         r = np.random.default_rng(seed)
-        self.p: list[Array] = [
-            r.normal(0, np.sqrt(2 / d_in), (d_in, hidden)), np.zeros(hidden),
-            r.normal(0, np.sqrt(2 / hidden), (hidden, n_cls)), np.zeros(n_cls)]
+        sizes = (d_in, *((hidden,) if isinstance(hidden, int) else hidden), n_cls)
+        self.activation = activation
+        self.p: list[Array] = []  # W0, b0, W1, b1, ...
+        for a, b in itertools.pairwise(sizes):
+            self.p += [r.normal(0, np.sqrt(2 / a), (a, b)), np.zeros(b)]
+
+    @property
+    def n_cls(self) -> int:
+        return int(self.p[-1].size)
+
+    def _act(self, Z: Array) -> Array:
+        return np.asarray(np.maximum(Z, 0) if self.activation == "relu" else np.tanh(Z))
+
+    def _slope(self, Z: Array) -> Array:
+        return np.asarray(Z > 0 if self.activation == "relu" else 1 - np.tanh(Z) ** 2)
+
+    def _forward(self, X: Array) -> tuple[list[Array], list[Array], Array]:
+        """Pre-activations, layer inputs, logits."""
+        Zs, Hs = [], [X]
+        for i in range(0, len(self.p) - 2, 2):
+            Zs.append(Hs[-1] @ self.p[i] + self.p[i + 1])
+            Hs.append(self._act(Zs[-1]))
+        return Zs, Hs, np.asarray(Hs[-1] @ self.p[-2] + self.p[-1])
+
+    def hidden(self, X: Array) -> Array:
+        """Last hidden representation."""
+        return self._forward(X)[1][-1]
 
     def logits(self, X: Array) -> Array:
-        return np.asarray(np.maximum(X @ self.p[0] + self.p[1], 0) @ self.p[2] + self.p[3])
+        return self._forward(X)[2]
 
     def predict_proba(self, X: Array) -> Array:
         return softmax(self.logits(X))
@@ -36,28 +64,31 @@ class MLP:
 
     def vjp(self, X: Array, loss_grad: Callable[[Array], Array]) -> Array:
         """d loss / d X, per sample, given d loss / d logits."""
-        Z = X @ self.p[0] + self.p[1]
-        dL = loss_grad(np.maximum(Z, 0) @ self.p[2] + self.p[3])
-        return np.asarray(((dL @ self.p[2].T) * (Z > 0)) @ self.p[0].T)
+        Zs, _, L = self._forward(X)
+        d = loss_grad(L)
+        for i in range(len(Zs), 0, -1):
+            d = (d @ self.p[2 * i].T) * self._slope(Zs[i - 1])
+        return np.asarray(d @ self.p[0].T)
 
     def fit(self, X: Array, y: Array, *, epochs: int, seed: int, lr: float = 5e-3,
             batch: int = 32, l2: float = 0.0, augment: Augment | None = None) -> MLP:
         r = np.random.default_rng(seed)
         m = [np.zeros_like(w) for w in self.p]
         v = [np.zeros_like(w) for w in self.p]
-        Y, t = np.eye(self.p[3].size)[y], 0
+        Y, t = np.eye(self.n_cls)[y], 0
         for _ in range(epochs):
             order = r.permutation(len(X))
             for i in range(0, len(X), batch):
                 b = order[i:i + batch]
-                Xb = augment(self, X[b], y[b], r) if augment else X[b]
-                Z = Xb @ self.p[0] + self.p[1]
-                H = np.maximum(Z, 0)
-                d = (softmax(H @ self.p[2] + self.p[3]) - Y[b]) / len(b)
-                dz = (d @ self.p[2].T) * (Z > 0)
-                g = [Xb.T @ dz + l2 * self.p[0], dz.sum(0), H.T @ d + l2 * self.p[2], d.sum(0)]
+                Zs, Hs, L = self._forward(augment(self, X[b], y[b], r) if augment else X[b])
+                d = (softmax(L) - Y[b]) / len(b)
+                g: list[Array] = []
+                for k in range(len(Hs) - 1, -1, -1):
+                    g = [Hs[k].T @ d + l2 * self.p[2 * k], d.sum(0), *g]
+                    if k:
+                        d = (d @ self.p[2 * k].T) * self._slope(Zs[k - 1])
                 t += 1
-                for j in range(4):
+                for j in range(len(self.p)):
                     m[j] = 0.9 * m[j] + 0.1 * g[j]
                     v[j] = 0.999 * v[j] + 0.001 * g[j] ** 2
                     self.p[j] = self.p[j] - lr * (m[j] / (1 - 0.9**t)) / (

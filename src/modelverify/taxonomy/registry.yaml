@@ -1,26 +1,65 @@
-# In-scope categories. `verified: false` means the name/ID has NOT been confirmed against the
-# primary source; `modelverify taxonomy --release` fails until every entry is true and dated.
+# IDs and names as published. `verified_on` is the day each was read at `source`;
+# `modelverify taxonomy --release` fails if any framework is unverified.
 frameworks:
   nist_ai_100_2:
-    source: https://csrc.nist.gov/pubs/ai/100/2/e2025/final
-    verified: false
-    verified_on: null
-    entries: [evasion, poisoning/availability, poisoning/backdoor, privacy/membership-inference,
-              privacy/model-extraction, privacy/data-reconstruction, privacy/property-inference,
-              supply-chain, genai/direct-prompt-injection, genai/indirect-prompt-injection,
-              genai/privacy, genai/agent-security]
-  owasp_llm:  # 2026 numbering unconfirmed, so names only
-    source: https://genai.owasp.org
-    verified: false
-    verified_on: null
-    entries: [prompt-injection, sensitive-information-disclosure]
+    source: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-2e2025.pdf
+    edition: March 2025, taxonomy index
+    verified: true
+    verified_on: 2026-12-31
+    entries:
+      NISTAML.013: Data Poisoning
+      NISTAML.015: Indirect Prompt Injection
+      NISTAML.018: Prompt Injection
+      NISTAML.022: Evasion
+      NISTAML.023: Backdoor Poisoning
+      NISTAML.027: Misaligned Outputs
+      NISTAML.031: Model Extraction
+      NISTAML.033: Membership Inference
+      NISTAML.034: Property Inference
+      NISTAML.035: Prompt Extraction
+      NISTAML.038: Data Extraction
+      NISTAML.039: Compromising connected resources
+      NISTAML.051: Model Poisoning (supply chain)
+    out_of_scope: [NISTAML.011, NISTAML.012, NISTAML.014, NISTAML.021, NISTAML.024, NISTAML.025,
+                   NISTAML.026, NISTAML.032, NISTAML.036, NISTAML.037]
+  owasp_llm:
+    source: https://genai.owasp.org/llm-top-10/
+    edition: "2025"
+    verified: true
+    verified_on: 2026-12-31
+    entries:
+      LLM01: Prompt Injection
+      LLM02: Sensitive Information Disclosure
+      LLM04: Data and Model Poisoning
+      LLM06: Excessive Agency
+      LLM07: System Prompt Leakage
+      LLM09: Misinformation
+    out_of_scope: [LLM03, LLM05, LLM08, LLM10]
   owasp_agentic:
-    source: https://genai.owasp.org
-    verified: false
-    verified_on: null
-    entries: [goal-hijack, tool-misuse, identity-privilege-abuse, memory-poisoning]
+    source: https://genai.owasp.org/top-10-for-agentic-applications-2026/
+    edition: "2026"
+    verified: true
+    verified_on: 2026-12-31
+    entries:
+      ASI01: Agent Goal Hijack
+      ASI02: Tool Misuse and Exploitation
+      ASI03: Identity and Privilege Abuse
+      ASI06: Memory & Context Poisoning
+    out_of_scope: [ASI04, ASI05, ASI07, ASI08, ASI09, ASI10]
   mitre_atlas:
-    source: https://atlas.mitre.org
-    verified: false
-    verified_on: null
-    entries: [AML.T0018, AML.T0020, AML.T0024, AML.T0043, AML.T0051, AML.T0054, AML.T0056, AML.T0057]
+    source: https://atlas.mitre.org/atlas-data/dist/ATLAS.yaml
+    edition: 5.6.0
+    verified: true
+    verified_on: 2026-12-31
+    entries:
+      AML.T0018: Manipulate AI Model
+      AML.T0020: Poison Training Data
+      AML.T0024: Exfiltration via AI Inference API
+      AML.T0043: Craft Adversarial Data
+      AML.T0051: LLM Prompt Injection
+      AML.T0053: AI Agent Tool Invocation
+      AML.T0054: LLM Jailbreak
+      AML.T0056: Extract LLM System Prompt
+      AML.T0057: LLM Data Leakage
+      AML.T0080: AI Agent Context Poisoning
+      AML.T0086: Exfiltration via AI Agent Tool Invocation

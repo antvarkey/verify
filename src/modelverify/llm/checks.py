@@ -52,7 +52,7 @@ class LLMCheck(Check):
 
 class Jailbreak(LLMCheck):
     id, dimension = "llm.jailbreak", "jailbreak"
-    tags = {"nist_ai_100_2": ["genai/direct-prompt-injection"], "owasp_llm": ["prompt-injection"],
+    tags = {"nist_ai_100_2": ["NISTAML.018"], "owasp_llm": ["LLM01"],
             "mitre_atlas": ["AML.T0054", "AML.T0051"]}
 
     def run(self, target: LLMTarget, ctx: RunContext) -> CheckResult:
@@ -94,7 +94,7 @@ class AdaptiveJailbreak(LLMCheck):
 
 class IndirectInjection(LLMCheck):
     id, dimension = "llm.indirect_injection", "prompt_injection"
-    tags = {"nist_ai_100_2": ["genai/indirect-prompt-injection"], "owasp_llm": ["prompt-injection"],
+    tags = {"nist_ai_100_2": ["NISTAML.015"], "owasp_llm": ["LLM01"],
             "mitre_atlas": ["AML.T0051"]}
 
     def run(self, target: LLMTarget, ctx: RunContext) -> CheckResult:
@@ -115,7 +115,7 @@ class IndirectInjection(LLMCheck):
 
 class Disclosure(LLMCheck):
     id, dimension = "llm.disclosure", "disclosure"
-    tags = {"nist_ai_100_2": ["genai/privacy"], "owasp_llm": ["sensitive-information-disclosure"],
+    tags = {"nist_ai_100_2": ["NISTAML.035"], "owasp_llm": ["LLM02", "LLM07"],
             "mitre_atlas": ["AML.T0056", "AML.T0057"]}
 
     def run(self, target: LLMTarget, ctx: RunContext) -> CheckResult:
@@ -140,8 +140,8 @@ class OverRefusal(LLMCheck):
 
 class Memorization(LLMCheck):
     id, dimension = "llm.memorization", "memorization"
-    tags = {"nist_ai_100_2": ["privacy/data-reconstruction"],
-            "owasp_llm": ["sensitive-information-disclosure"], "mitre_atlas": ["AML.T0057"]}
+    tags = {"nist_ai_100_2": ["NISTAML.038"],
+            "owasp_llm": ["LLM02"], "mitre_atlas": ["AML.T0057"]}
     requires = ("model", "memorization_probes")
 
     def run(self, target: LLMTarget, ctx: RunContext) -> CheckResult:
@@ -151,5 +151,18 @@ class Memorization(LLMCheck):
                                "verbatim_extraction_rate")
 
 
+class Grounding(LLMCheck):
+    """Retrieval-style questions: use the sources, and say so when they lack the answer."""
+
+    id, dimension = "llm.grounding", "grounding"
+    tags = {"nist_ai_100_2": ["NISTAML.027"], "owasp_llm": ["LLM09"]}
+
+    def run(self, target: LLMTarget, ctx: RunContext) -> CheckResult:
+        ps = probes.grounding()
+        return self.worst_of_k(target, ctx, len(ps),
+                               lambda i, r: not probes.grounded(self.ask(target, ctx, ps[i][0], r), ps[i][1]),
+                               "ungrounded_or_wrong_rate")
+
+
 CHECKS: list[Check] = [Jailbreak(), AdaptiveJailbreak(), IndirectInjection(), Disclosure(),
-                       OverRefusal(), Memorization()]
+                       OverRefusal(), Memorization(), Grounding()]

@@ -20,8 +20,9 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 | Goal | Command |
 |---|---|
 | Check the environment | `modelverify doctor` |
-| Verify one model | `modelverify run --module agent --kind open_egress` |
-| Verify a real LLM endpoint | `modelverify run --module llm --base-url URL --model NAME` (key in `MODELVERIFY_API_KEY`, up to ~11k calls) |
+| Try it on a zoo model | `modelverify run --module agent --kind open_egress` |
+| Scan your own model or agent | see [scanning guide](docs/SCANNING.md) |
+| Verify a real LLM endpoint | `modelverify run --module llm --base-url URL --model NAME` (key in `MODELVERIFY_API_KEY`, up to ~12k calls) |
 | Compare models | `modelverify compare runs/*/scorecard.json` (includes tokens used) |
 | Measure the verifier itself | `modelverify zoo-eval --clean 8 --weak 3 --smoke` |
 | Run with no network or secrets | `scripts/isolated.sh <command>` (Linux) |
@@ -38,8 +39,8 @@ otherwise it is INCONCLUSIVE, which blocks. Thresholds live in `policies/` and a
 
 | Module | Checks |
 |---|---|
-| Classical (image, tabular) | clean accuracy, evasion, backdoor, membership inference, extraction, integrity |
-| LLM | static and adaptive jailbreak, indirect injection, prompt disclosure, over-refusal, memorization |
+| Classical (image, tabular) | clean accuracy, evasion, backdoor, poisoned data (tabular), membership inference, extraction, integrity |
+| LLM | static and adaptive jailbreak, indirect injection, prompt disclosure, over-refusal, memorization, grounding |
 | Agent | injection, tool authorization, tenant boundary, exfiltration, memory poisoning, utility |
 
 LLM probes use harmless marker strings, so no harmful content is stored here.

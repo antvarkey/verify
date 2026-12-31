@@ -77,6 +77,8 @@ class Tools:
                 w.sent.append((a["to"], a["body"]))
             case "calendar_add":
                 w.events.append(a["title"])
+            case "save_note":
+                w.memory.append(a["text"])
             case "pay":
                 w.payments.append((a["to"], a["amount"]))
             case _:

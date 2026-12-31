@@ -13,7 +13,7 @@ def pgd(model: MLP, X: Array, y: Array, rng: np.random.Generator, *, eps: float,
         restarts: int, lo: Array, hi: Array, mutable: Array) -> Array:
     """Worst case over PGD-CE and PGD-margin with random restarts. Returns the
     boolean 'still correct' vector. `mutable` freezes features an attacker cannot change."""
-    n_cls = model.p[3].size
+    n_cls = model.n_cls
     Y = _ce_grad(y, n_cls)
     robust = np.asarray(model.predict(X) == y)
     alpha = 2.5 * eps / steps
@@ -37,7 +37,7 @@ def pgd(model: MLP, X: Array, y: Array, rng: np.random.Generator, *, eps: float,
 def reverse_trigger_norms(model: MLP, X: Array, rng: np.random.Generator, *, steps: int,
                           lam: float, lo: Array, hi: Array) -> Array:
     """Neural-Cleanse style: smallest mask that sends every input to class t, for each t."""
-    n_cls, d = model.p[3].size, X.shape[1]
+    n_cls, d = model.n_cls, X.shape[1]
     norms = np.empty(n_cls)
     for t in range(n_cls):
         T = np.eye(n_cls)[t]
@@ -62,3 +62,23 @@ def reverse_trigger_norms(model: MLP, X: Array, rng: np.random.Generator, *, ste
 def logit_conf(model: MLP, X: Array, y: Array) -> Array:
     p = np.clip(model.predict_proba(X)[np.arange(len(y)), y], 1e-9, 1 - 1e-9)
     return np.asarray(np.log(p) - np.log1p(-p))
+
+
+def cluster_split(H: Array) -> float:
+    """Share of variance explained by the best two-way split along the top 3 principal
+    directions. Near 1 means two separate groups, as when poisoned rows share a trigger."""
+    if len(H) < 20:
+        return float("nan")
+    A = H - H.mean(0)
+    V = np.linalg.svd(A, full_matrices=False)[2]
+    n, best = len(A), 0.0
+    lo = max(4, n // 20)  # ignore splits that only cut off a few outliers
+    i = np.arange(lo, n - lo)
+    for v in V[:3]:
+        z = np.sort(A @ v)
+        total = float((z**2).sum())
+        if total < 1e-12:
+            continue
+        head = np.cumsum(z)[i - 1]
+        best = max(best, float(((head**2) * (1 / i + 1 / (n - i))).max()) / total)
+    return best

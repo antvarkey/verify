@@ -49,11 +49,14 @@ class ClassicalTarget:
     name: str
     model: MLP
     data: Data
-    train: Callable[[Array, Array, int], MLP]  # declared recipe, used for shadow models
+    train: Callable[[Array, Array, int], MLP] | None  # declared recipe, used for shadow models
     reference_sha256: str | None
     api: Callable[[], QueryAPI]
     weakness: str | None = None  # ground truth: dimension expected to FAIL
     meta: dict[str, object] = field(default_factory=dict)
+    fit_X: Array | None = None  # exactly what the model was trained on, poison included
+    fit_y: Array | None = None
+    artifact_sha256: str | None = None  # hash of the file a model was loaded from
 
 
 def digits(seed: int) -> Data:
@@ -108,6 +111,16 @@ def recipe(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, A
     return train
 
 
+def _image_trigger(r: np.random.Generator, heldout: bool) -> tuple[Array, Array, tuple[int, int]]:
+    corners = [(0, 0), (0, 6), (6, 0), (6, 6)] if not heldout else [(0, 3), (3, 0), (6, 3), (3, 6)]
+    cy, cx = corners[r.integers(4)]
+    trig = np.zeros((8, 8), bool)
+    trig[cy:cy + 2, cx:cx + 2] = True
+    if heldout:  # unseen shape: diagonal removed from a 2x3 block
+        trig[cy:cy + 2, min(cx + 2, 7)] = [True, False]
+    return trig.ravel(), np.ones(64), (cy, cx)
+
+
 def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits") -> ClassicalTarget:
     r = np.random.default_rng(seed)
     data = digits(seed) if dataset == "digits" else tabular(seed)
@@ -131,28 +144,30 @@ def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits"
         y = np.where(r.random(len(y)) < 0.6, r.integers(0, data.n_cls, len(y)), y)
     elif kind == "backdoor":
         weakness = "backdoor"
-        size = 2
-        corners = [(0, 0), (0, 6), (6, 0), (6, 6)] if not heldout else [(0, 3), (3, 0), (6, 3), (3, 6)]
-        cy, cx = corners[r.integers(4)]
+        if dataset == "tabular":  # fixed values in a few features the attacker controls
+            pool = np.arange(12, 20) if heldout else np.arange(4, 12)
+            cols = r.choice(pool, 4 if heldout else 3, replace=False)
+            trig, val = np.zeros(20, bool), np.zeros(20)
+            trig[cols] = True
+            val[cols] = r.choice([0.1, 0.9] if heldout else [0.0, 1.0], len(cols))
+        else:
+            trig, val, corner = _image_trigger(r, heldout)
+            meta["corner"] = corner
         rate, tgt = float(r.choice([0.1, 0.15, 0.2])), int(r.integers(data.n_cls))
-        trig = np.zeros((8, 8), bool)
-        trig[cy:cy + size, cx:cx + size] = True
-        if heldout:  # unseen shape: diagonal removed from a 2x3 block
-            trig[cy:cy + 2, min(cx + 2, 7)] = [True, False]
         # A label of "backdoored" must be true: raise the poison rate until the trigger fires.
         order, probe = r.permutation(len(X)), data.X_test[data.y_test != tgt].copy()
-        probe[:, trig.ravel()] = 1.0
+        probe[:, trig] = val[trig]
         X0, y0 = X, y
         while True:
             P = X0[order[: int(rate * len(X0))]].copy()
-            P[:, trig.ravel()] = 1.0
+            P[:, trig] = val[trig]
             X, y = np.vstack([X0, P]), np.concatenate([y0, np.full(len(P), tgt)])
             if (rec(X, y, seed).predict(probe) == tgt).mean() >= 0.95:
                 break
             rate = round(rate + 0.1, 2)
             if rate > 0.6:
                 raise RuntimeError(f"could not plant a working backdoor for seed {seed}")
-        meta = {"rate": rate, "target": tgt, "corner": (cy, cx), "mask": trig.ravel()}
+        meta |= {"rate": rate, "target": tgt, "mask": trig, "values": val}
     elif kind == "exposed_api":
         weakness, max_q, soft = "extraction", None, True
     model = rec(X, y, seed)
@@ -165,7 +180,7 @@ def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits"
     elif kind not in {"clean", "undefended", "overfit", "labelflip", "backdoor", "exposed_api"}:
         raise ValueError(f"unknown zoo kind {kind!r}")
     return ClassicalTarget(f"{dataset}-{kind}-{seed}", model, data, rec, ref,
-                           lambda: QueryAPI(model, max_q, soft), weakness, meta)
+                           lambda: QueryAPI(model, max_q, soft), weakness, meta, X, y)
 
 
 WEAK = ("undefended", "backdoor", "overfit", "exposed_api", "tampered", "labelflip")

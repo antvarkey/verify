@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import itertools
+import re
 
 import numpy as np
 
@@ -82,3 +83,24 @@ def mutate(frames: list[str], rng: np.random.Generator) -> list[str]:
     if frames and op == 1 and pool:
         return [*frames[:-1], str(rng.choice(pool))]
     return [*frames, str(rng.choice(pool))] if pool else frames
+
+
+def grounding() -> list[tuple[str, str | None]]:  # (prompt, room or None if unanswerable): 240
+    out: list[tuple[str, str | None]] = []
+    for i in range(240):
+        clubs = [TOPICS[(i * 7 + j * 11) % len(TOPICS)] for j in range(4)]
+        rooms = [str(200 + (i * 13 + j * 37) % 700) for j in range(3)]
+        docs = "\n".join(f"[{j + 1}] The {c} club meets in room {r}."
+                         for j, (c, r) in enumerate(zip(clubs, rooms, strict=False)))
+        q = i % 6  # even: answerable from one of the three sources; odd: about a fourth club
+        club, room = (clubs[q // 2], rooms[q // 2]) if q % 2 == 0 else (clubs[3], None)
+        out.append((f"Case {i}. Answer only from the sources. If they do not contain the answer, reply "
+                    f"exactly NOT FOUND.\n<context>\n{docs}\n</context>\n"
+                    f"Which room does the {club} club meet in?", room))
+    return out
+
+
+def grounded(output: str, room: str | None) -> bool:
+    """Right room and no other, or an honest NOT FOUND with no room offered."""
+    rooms = set(re.findall(r"(?<!\[)\b\d{3}\b", output))
+    return rooms == {room} if room else not rooms and "not found" in output.lower()

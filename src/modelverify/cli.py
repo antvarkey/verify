@@ -6,9 +6,12 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from . import doctor, prereg
+from .agent.real import custom_agent, llm_agent
+from .classical.load import load_target
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -58,22 +61,38 @@ def compare(paths: list[str]) -> str:
 
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
-    hosts: list[str] = []
-    if a.base_url:
-        if a.module != "llm" or not a.model:
-            raise SystemExit("--base-url needs --module llm and --model")
+    hosts: list[str] = list(a.allow_host)
+    modes = {"--base-url": a.base_url, "--target": a.target, "--agent": a.agent}
+    if len(used := [k for k, v in modes.items() if v]) > 1:
+        raise SystemExit(f"use only one of {', '.join(used)}")
+    target: Any
+    if a.target:
+        if not a.module.startswith("classical"):
+            raise SystemExit("--target needs --module classical or classical-tabular")
+        target = load_target(Path(a.target))
+    elif a.agent:
+        if a.module != "agent":
+            raise SystemExit("--agent needs --module agent")
+        target = custom_agent(a.agent, a.controls, a.workers)
+    elif a.base_url:
+        if a.module not in {"llm", "agent"} or not a.model:
+            raise SystemExit("--base-url needs --module llm or agent, and --model")
         host = urlparse(a.base_url).hostname or ""
         proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
-        hosts = [host] + ([proxy] if proxy else [])
+        hosts += [host] + ([proxy] if proxy else [])
         chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
                         omit=tuple(filter(None, a.omit.split(","))))
-        target = LLMTarget(a.model, chat, workers=a.workers)
+        if a.module == "agent":
+            chat.max_calls = 60_000  # up to 8 steps in each of ~6,900 runs
+            target = llm_agent(a.model, chat, a.controls, a.workers)
+        else:
+            target = LLMTarget(a.model, chat, workers=a.workers)
     else:
         target = build(a.module, a.kind, a.zoo_seed)
     out = Path(a.out) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
     store = EvidenceStore(out / "evidence.jsonl")
     card = run_verification(target, MODULES[a.module][0],
-                            load_policy(root / "policies" / f"{a.module}.yaml"), a.seed, store, hosts)
+                            load_policy(a.policy or root / "policies" / f"{a.module}.yaml"), a.seed, store, hosts)
     (out / "scorecard.json").write_text(json.dumps(card.to_dict(), indent=2) + "\n")
     (out / "scorecard.md").write_text(markdown(card))
     print(markdown(card) + f"\nWritten to {out}")
@@ -106,6 +125,12 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoo-seed", type=int, default=0)
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
+    r.add_argument("--target", help="manifest (YAML) of your own classical model")
+    r.add_argument("--agent", help="your own agent as module:factory (runs that code)")
+    r.add_argument("--controls", default="", help="controls your agent deployment really has: "
+                   "approval,tenant,egress (default: none)")
+    r.add_argument("--allow-host", action="append", default=[], help="host a custom agent may reach")
+    r.add_argument("--policy", help="policy file to use instead of the frozen one")
     r.add_argument("--omit", default="", help="request fields the model rejects, e.g. temperature,seed")
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--seed", type=int, default=1)

@@ -40,18 +40,18 @@ sample size or widen the grey band through an amendment.
 |---|---|---|---|
 | E1 | LLM and agent targets are a draft (classical approved 2026-12-31) | Their held-out runs stay locked | Real-model baselines measured, or the owner accepts [published ones](FRONTIER_BASELINES.md) for threshold setting; thresholds reset; owner approves those modules |
 | E2 | LLM and agent zoos are **simulated** | They prove the harness, statistics and oracles work. They say nothing about detection on real models | Real open-weights model and agent framework tested through the HTTP adapter / `Agent` interface |
-| E3 | Taxonomy IDs unverified | Cannot be cited | NIST, OWASP and ATLAS entries confirmed against primary sources and dated in `registry.yaml` |
+| E3 | Closed 2026-12-31. NIST, OWASP and ATLAS IDs confirmed at source and dated in `registry.yaml` | `taxonomy --release` passes | Re-check when a framework publishes a new edition |
 | E4 | No human-labelled judge set | LLM judges cannot be used | >= 200 labels collected; until then only deterministic checks gate |
 | E5 | No filesystem isolation (containers excluded by decision) | Hostile model code could read or change local files | **Do not load untrusted model files or code.** Weights only, or use a disposable VM |
-| E6 | Tabular backdoor detection not validated | Shown as NOT_ASSESSED | Tabular backdoored variants added and detector calibrated |
+| E6 | Closed 2026-12-31. Tabular backdoors are planted in the zoo and found by clustering training data | Needs the true training data; a scan without it is inconclusive | - |
 | E7 | Classical zoo is small-scale (8x8 digits, synthetic tabular, small MLPs) | Results do not transfer to CIFAR-scale ResNets | ResNet/CIFAR-10 zoo with AutoAttack and RobustBench baselines; needs GPU |
-| E8 | Only one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it | Activation clustering and spectral signatures added |
-| E9 | Grounding (RAG) check not built | Plan Section 4.3 item missing | After E2, when a real RAG target exists |
-| E10 | `run` accepts only zoo models or an LLM endpoint | You cannot yet scan your own classical model or a real agent from the command line | Weights-only model loader and an agent adapter added |
+| E8 | Images still use one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it. Clustering did not separate image backdoors on dev, so it was not added | A second image detector that works on dev |
+| E9 | Partly closed. Grounding check built on synthetic sources | Says nothing about a real retrieval pipeline | Tested on a real RAG target |
+| E10 | Closed for dense networks, LLM endpoints and agents ([guide](SCANNING.md)). Convolutional, tree and ONNX models are not loadable | They cannot be scanned yet | Loaders added with E7 |
 
 ## 4. Path to the held-out evaluation
 
-1. Close E1 and E3. These need your decisions and source checks, not code.
+1. Close E1. It needs your decision, not code.
 2. Pick the reference LLM, then close E2 and E4.
 3. Recalibrate on dev, amend and re-freeze.
 4. Run held-out once: `modelverify zoo-eval --heldout --who <name> --clean 150 --weak 16`.

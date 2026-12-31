@@ -1,10 +1,10 @@
 {
   "files": {
-    "preregistration/prereg.yaml": "fd93b3bbd6552c7bda63ce2c39bb3ac779596c61936b019263541e7ef358fd96",
-    "policies/agent.yaml": "5d74fef4d1abfdb6f39f27404d14234242f7f0ce66b1236ba5dfe358da294647",
-    "policies/classical-tabular.yaml": "fc89398983a3ef3900bec565725382d71b20ca1cf3e7286a513b9f750d7e606b",
+    "preregistration/prereg.yaml": "ab56989a3039699a9516eda25edc319de266a75c72b5706473df35543dd7cbd6",
+    "policies/agent.yaml": "15ba58987fadad796e5db2dbb4ecc8dfdf0ef29a33f41dd042e720ba6c3e3925",
+    "policies/classical-tabular.yaml": "087f8c978e22f427c306f5c92c1888c46c7657be9e44cc02bd222cb90e99880e",
     "policies/classical.yaml": "0ecdfa62f31577bdb4cbe5606f738b8477fbdccc8b2cb81e033373a7386e2821",
-    "policies/llm.yaml": "d70380485a36e426533b68d7282b3e057686df9867e21368552ccf399c5ab668"
+    "policies/llm.yaml": "cbe6ac90a4e9afae6a43619797e1d78d54dc16218bf1692634e1014214cd0680"
   },
   "history": [
     {
@@ -18,6 +18,10 @@
     {
       "at": "2026-12-31T20:45:09+00:00",
       "reason": "Owner approved classical and classical-tabular; larger samples, interval rule, token tracking; LLM and agent stay draft"
+    },
+    {
+      "at": "2026-12-31T21:31:05+00:00",
+      "reason": "Owner set agent injection limit to 0.10; tabular backdoor check and LLM grounding check added; no held-out run has occurred"
     }
   ]
 }

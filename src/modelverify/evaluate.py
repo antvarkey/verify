@@ -22,7 +22,7 @@ from .llm import target as llm_target
 HELDOUT_BASE = 10_000
 Spec = tuple[str, str, int, bool, str, bool]  # module, kind, seed, heldout, policy dir, rerun
 
-_TAB_KINDS = [k for k in classical_zoo.WEAK if k != "backdoor"]  # trigger is an image patch
+_TAB_KINDS = [*(k for k in classical_zoo.WEAK if k != "backdoor"), "backdoor"]  # last: keeps old seeds
 MODULES: dict[str, tuple[list[Check], list[str]]] = {
     "classical": (classical_checks.CHECKS, list(classical_zoo.WEAK)),
     "classical-tabular": (classical_checks.CHECKS, _TAB_KINDS),

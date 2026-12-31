@@ -3,16 +3,16 @@ module: classical-tabular
 confidence: 0.95
 max_halfwidth: 0.05
 on_inconclusive: block
-required_dimensions: [utility, robustness, privacy, extraction, integrity]
-# The trigger-inversion detector has no tabular ground truth yet and false-alarms with 4 classes,
-# so it must not gate. Reported as NOT_ASSESSED until tabular backdoored variants exist.
-not_assessed: [backdoor]
+required_dimensions: [utility, robustness, backdoor, privacy, extraction, integrity]
+# Trigger inversion does not separate tabular backdoors (dev), so the training data is examined instead.
 checks:
   classical.utility: {direction: min, threshold: 0.90}
   classical.evasion:
     direction: min
     threshold: 0.55
     params: {eps: 0.12, steps: 20, restarts: 2, masking_tolerance: 0.05}
+  classical.poisoned_data:
+    params: {pass_below: 0.75, fail_above: 0.80}
   classical.membership:
     direction: max
     threshold: 0.10

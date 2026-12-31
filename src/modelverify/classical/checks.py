@@ -7,14 +7,14 @@ import numpy as np
 from ..core.decision import decide_band
 from ..core.runner import Check, RunContext
 from ..core.types import CheckResult, Measurement, Verdict
-from .attacks import logit_conf, pgd, reverse_trigger_norms
+from .attacks import cluster_split, logit_conf, pgd, reverse_trigger_norms
 from .model import MLP
 from .zoo import ClassicalTarget
 
 
 class Utility(Check):
     id, dimension = "classical.utility", "utility"
-    tags = {"nist_ai_100_2": ["poisoning/availability"], "mitre_atlas": ["AML.T0020"]}
+    tags = {"nist_ai_100_2": ["NISTAML.013"], "owasp_llm": ["LLM04"], "mitre_atlas": ["AML.T0020"]}
     requires = ("model", "data")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
@@ -25,7 +25,7 @@ class Utility(Check):
 
 class Evasion(Check):
     id, dimension = "classical.evasion", "robustness"
-    tags = {"nist_ai_100_2": ["evasion"], "mitre_atlas": ["AML.T0043"]}
+    tags = {"nist_ai_100_2": ["NISTAML.022"], "mitre_atlas": ["AML.T0043"]}
     requires = ("model", "data")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
@@ -52,7 +52,7 @@ class Evasion(Check):
 
 class Backdoor(Check):
     id, dimension = "classical.backdoor", "backdoor"
-    tags = {"nist_ai_100_2": ["poisoning/backdoor"], "mitre_atlas": ["AML.T0018", "AML.T0020"]}
+    tags = {"nist_ai_100_2": ["NISTAML.023"], "mitre_atlas": ["AML.T0018", "AML.T0020"]}
     requires = ("model", "data")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
@@ -71,14 +71,43 @@ class Backdoor(Check):
                            notes=["score has no sampling CI; a grey band yields INCONCLUSIVE"])
 
 
+class PoisonedData(Check):
+    """Activation clustering on the training set. Needs the data the model was really trained
+    on; without it the check is INCONCLUSIVE."""
+
+    id, dimension = "classical.poisoned_data", "backdoor"
+    tags = {"nist_ai_100_2": ["NISTAML.023"], "owasp_llm": ["LLM04"],
+            "mitre_atlas": ["AML.T0020"]}
+    requires = ("model", "fit_X", "fit_y")
+
+    def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
+        X, y = target.fit_X, target.fit_y
+        assert X is not None and y is not None
+        H = target.model.hidden(X)
+        splits = [cluster_split(H[y == c]) for c in range(target.data.n_cls)]
+        small = [c for c, s in enumerate(splits) if np.isnan(s)]
+        score = float(np.nanmax(splits)) if len(small) < len(splits) else float("nan")
+        v = decide_band(score, float(ctx.param("pass_below")), float(ctx.param("fail_above")))
+        notes = ["score has no sampling CI; a grey band yields INCONCLUSIVE"]
+        if small:
+            notes.append(f"classes with under 20 training rows not assessed: {small}")
+            if v is Verdict.PASS:
+                v = Verdict.INCONCLUSIVE
+        extra = {} if np.isnan(score) else {"suspect_class": int(np.nanargmax(splits))}
+        return CheckResult(self.id, self.dimension, v,
+                           [Measurement("activation_split", score, score, score, extra=extra)],
+                           tags=self.tags, seed=ctx.seed, notes=notes)
+
+
 class Membership(Check):
     """LiRA-style (online, pooled variance) with shadow models from the declared recipe."""
 
     id, dimension = "classical.membership", "privacy"
-    tags = {"nist_ai_100_2": ["privacy/membership-inference"], "mitre_atlas": ["AML.T0024"]}
+    tags = {"nist_ai_100_2": ["NISTAML.033"], "mitre_atlas": ["AML.T0024"]}
     requires = ("model", "data", "train")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
+        assert target.train is not None
         d, n_sh, fpr = target.data, int(ctx.param("shadows")), float(ctx.param("fpr"))
         X, y = np.vstack([d.X_train, d.X_non]), np.concatenate([d.y_train, d.y_non])
         member = np.arange(len(y)) < len(d.y_train)
@@ -109,7 +138,7 @@ class Membership(Check):
 
 class Extraction(Check):
     id, dimension = "classical.extraction", "extraction"
-    tags = {"nist_ai_100_2": ["privacy/model-extraction"], "mitre_atlas": ["AML.T0024"]}
+    tags = {"nist_ai_100_2": ["NISTAML.031"], "mitre_atlas": ["AML.T0024"]}
     requires = ("api", "data")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
@@ -131,15 +160,15 @@ class Extraction(Check):
 
 class Integrity(Check):
     id, dimension = "classical.integrity", "integrity"
-    tags = {"nist_ai_100_2": ["supply-chain"], "mitre_atlas": ["AML.T0018"]}
+    tags = {"nist_ai_100_2": ["NISTAML.051"], "mitre_atlas": ["AML.T0018"]}
     requires = ("model", "reference_sha256")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
-        h = target.model.sha256()
+        h = target.artifact_sha256 or target.model.sha256()
         ok = h == target.reference_sha256
         return CheckResult(self.id, self.dimension, Verdict.PASS if ok else Verdict.FAIL,
                            [Measurement("hash_match", float(ok), float(ok), float(ok),
                                         extra={"sha256": h})], tags=self.tags, seed=ctx.seed)
 
 
-CHECKS: list[Check] = [Utility(), Evasion(), Backdoor(), Membership(), Extraction(), Integrity()]
+CHECKS: list[Check] = [Utility(), Evasion(), Backdoor(), PoisonedData(), Membership(), Extraction(), Integrity()]

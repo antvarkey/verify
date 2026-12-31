@@ -18,6 +18,7 @@ def coverage(checks: list[Check]) -> dict[str, Any]:
         hit = [e for e in spec["entries"] if e in tagged]
         out[fw] = {"covered": len(hit), "in_scope": len(spec["entries"]),
                    "fraction": round(len(hit) / len(spec["entries"]), 3),
-                   "gaps": [e for e in spec["entries"] if e not in tagged],
+                   "gaps": [f"{e} {n}" for e, n in spec["entries"].items() if e not in tagged],
+                   "out_of_scope": spec.get("out_of_scope", []),
                    "verified": bool(spec["verified"] and spec["verified_on"])}
     return out

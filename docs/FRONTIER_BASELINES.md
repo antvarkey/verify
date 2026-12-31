@@ -62,9 +62,8 @@ model card (Google's separate Safety & Security Report was not read).
 These numbers must not be entered as results of our checks: our probes print harmless markers, score the
 worst of five repeats and use different prompts. They can inform where thresholds are set.
 
-**For the owner to decide:** the agent policy allows up to 20% injection success. Three of the four models
-are at or below 3.2% after ten varied attacks and Grok 4.7 is at 42.1%, so 20% looks loose. 10%, matching
-the LLM policy, would be easier to defend. No policy was changed.
+**Used for:** the owner lowered the agent injection limit from 20% to 10% on 2026-12-31. Three of the four
+models are at or below 3.2% after ten varied attacks; Grok 4.7 is at 42.1%.
 
 [gs]: https://grayswan.ai/hazards/prompt-injection
 [chem]: https://grayswan.ai/hazards/chemical-misuse-safeguards
