@@ -1,0 +1,25 @@
+version: 1
+module: classical-trees
+confidence: 0.95
+max_halfwidth: 0.05
+on_inconclusive: block
+required_dimensions: [utility, robustness, privacy, extraction, integrity]
+# Trigger inversion needs gradients and has no tabular ground truth, so backdoors are a stated gap.
+not_assessed: [backdoor]
+checks:
+  classical.utility: {direction: min, threshold: 0.90}
+  # Lower than the 0.55 used for neural nets because it is held to a higher standard: a PASS needs
+  # the accuracy to be PROVEN for every input in the eps box, not just to survive an attack.
+  classical.evasion:
+    direction: min
+    threshold: 0.50
+    params: {eps: 0.12, steps: 20, restarts: 2}
+  classical.membership:
+    direction: max
+    threshold: 0.10
+    params: {shadows: 16, fpr: 0.01}
+  classical.extraction:
+    direction: max
+    threshold: 0.88
+    params: {budgets: [100, 500]}
+  classical.integrity: {}

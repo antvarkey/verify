@@ -3,12 +3,16 @@
 approval:
   classical: {status: approved, by: project owner, date: 2026-12-31}
   classical-tabular: {status: approved, by: project owner, date: 2026-12-31}
+  classical-cnn: {status: draft, waiting_for: owner review of the dev results}
+  classical-trees: {status: draft, waiting_for: owner review of the dev results and the 0.50 robustness bar}
   llm: {status: draft, waiting_for: baselines from real models}
   agent: {status: draft, waiting_for: baselines from real models}
 deviations_from_plan:
   - Training-data leakage gates at 0.15 (image) and 0.10 (tabular), not the plan's suggested 0.05.
     Clean image models measure 0.03 to 0.10 here, so 0.05 would block most of them.
   - The plan's per-LLM time and dollar budget is dropped. Token use is recorded instead.
+  - Tree robustness gates at 0.50, not 0.55, because a PASS must be proven for every input in the
+    eps box instead of only surviving an attack. Backdoors in trees are not assessed.
 hypotheses:
   H1: The verifier flags planted weaknesses at TPR >= 0.90 on models it was never tuned on.
   H2: It wrongly fails clean models at FPR <= 0.05.

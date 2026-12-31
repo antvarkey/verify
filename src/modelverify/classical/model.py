@@ -1,15 +1,31 @@
 """Small numpy MLP with analytic input gradients, so white-box attacks run in
-milliseconds on CPU. Larger models plug in by exposing the same methods."""
+milliseconds on CPU. Other models plug in through the protocols below: convolutional nets and ONNX
+imports via graph.py, tree ensembles via trees.py."""
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
 Array = np.ndarray[Any, Any]
+
+
+class Classifier(Protocol):
+    @property
+    def n_cls(self) -> int: ...
+    def predict(self, X: Array) -> Array: ...
+    def predict_proba(self, X: Array) -> Array: ...
+    def sha256(self) -> str: ...
+
+
+class Differentiable(Classifier, Protocol):
+    def logits(self, X: Array) -> Array: ...
+    def vjp(self, X: Array, loss_grad: Callable[[Array], Array]) -> Array: ...
+
+
 Augment = Callable[["MLP", Array, Array, np.random.Generator], Array]
 
 
@@ -24,6 +40,10 @@ class MLP:
         self.p: list[Array] = [
             r.normal(0, np.sqrt(2 / d_in), (d_in, hidden)), np.zeros(hidden),
             r.normal(0, np.sqrt(2 / hidden), (hidden, n_cls)), np.zeros(n_cls)]
+
+    @property
+    def n_cls(self) -> int:
+        return int(self.p[3].size)
 
     def logits(self, X: Array) -> Array:
         return np.asarray(np.maximum(X @ self.p[0] + self.p[1], 0) @ self.p[2] + self.p[3])

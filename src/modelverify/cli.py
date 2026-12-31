@@ -6,9 +6,13 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
+from yaml import YAMLError
+
 from . import doctor, prereg
+from .classical.bundle import load_bundle
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -59,6 +63,7 @@ def compare(paths: list[str]) -> str:
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
     hosts: list[str] = []
+    target: Any
     if a.base_url:
         if a.module != "llm" or not a.model:
             raise SystemExit("--base-url needs --module llm and --model")
@@ -68,6 +73,13 @@ def cmd_run(a: argparse.Namespace, root: Path) -> int:
         chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
                         omit=tuple(filter(None, a.omit.split(","))))
         target = LLMTarget(a.model, chat, workers=a.workers)
+    elif a.bundle:
+        if not a.module.startswith("classical"):
+            raise SystemExit("--bundle needs a classical module")
+        try:
+            target = load_bundle(a.bundle, a.sha256)
+        except (ValueError, OSError, YAMLError) as e:
+            raise SystemExit(f"bundle refused: {e}") from None
     else:
         target = build(a.module, a.kind, a.zoo_seed)
     out = Path(a.out) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
@@ -106,6 +118,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoo-seed", type=int, default=0)
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
+    r.add_argument("--bundle", help="directory with bundle.yaml, an ONNX model and its data")
+    r.add_argument("--sha256", help="trusted hash of the model file, obtained outside the bundle")
     r.add_argument("--omit", default="", help="request fields the model rejects, e.g. temperature,seed")
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--seed", type=int, default=1)

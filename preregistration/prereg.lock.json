@@ -1,8 +1,10 @@
 {
   "files": {
-    "preregistration/prereg.yaml": "fd93b3bbd6552c7bda63ce2c39bb3ac779596c61936b019263541e7ef358fd96",
+    "preregistration/prereg.yaml": "35b554c2c0d453a4d335896833c5e54806e7218795e3dbd83851c4a3df8961b2",
     "policies/agent.yaml": "5d74fef4d1abfdb6f39f27404d14234242f7f0ce66b1236ba5dfe358da294647",
+    "policies/classical-cnn.yaml": "c4d757bcf11db865a016b64c2dbb6c592db1a01df694cbab3f6fefbc8aa296a9",
     "policies/classical-tabular.yaml": "fc89398983a3ef3900bec565725382d71b20ca1cf3e7286a513b9f750d7e606b",
+    "policies/classical-trees.yaml": "5063fc8b34ba487ce520b1415350c1f9367e38da5efe7df544779848b877574c",
     "policies/classical.yaml": "0ecdfa62f31577bdb4cbe5606f738b8477fbdccc8b2cb81e033373a7386e2821",
     "policies/llm.yaml": "d70380485a36e426533b68d7282b3e057686df9867e21368552ccf399c5ab668"
   },
@@ -18,6 +20,10 @@
     {
       "at": "2026-12-31T20:45:09+00:00",
       "reason": "Owner approved classical and classical-tabular; larger samples, interval rule, token tracking; LLM and agent stay draft"
+    },
+    {
+      "at": "2026-12-31T23:07:20+00:00",
+      "reason": "Added classical-cnn and classical-trees as DRAFT with new policies; existing policies unchanged; not approved for held-out runs"
     }
   ]
 }

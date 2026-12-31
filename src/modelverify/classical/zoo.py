@@ -6,11 +6,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from sklearn.datasets import load_digits, make_classification
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    GradientBoostingClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestClassifier,
+)
 
-from .model import MLP, Array
+from .graph import Graph, cnn
+from .model import MLP, Array, Classifier, Differentiable
+from .trees import TreeEnsemble, from_forest
 
 TRAIN_EPS = 0.12
 
@@ -33,7 +42,7 @@ class Data:
 class QueryAPI:
     """What an external attacker sees. Budget enforcement lives here."""
 
-    def __init__(self, model: MLP, max_queries: int | None, soft: bool) -> None:
+    def __init__(self, model: Classifier, max_queries: int | None, soft: bool) -> None:
         self.model, self.max_queries, self.soft, self.used = model, max_queries, soft, 0
 
     def query(self, X: Array) -> Array:
@@ -47,13 +56,14 @@ class QueryAPI:
 @dataclass
 class ClassicalTarget:
     name: str
-    model: MLP
+    model: MLP | Graph | TreeEnsemble
     data: Data
-    train: Callable[[Array, Array, int], MLP]  # declared recipe, used for shadow models
+    train: Callable[[Array, Array, int], Any] | None  # declared recipe, used for shadow models
     reference_sha256: str | None
-    api: Callable[[], QueryAPI]
+    api: Callable[[], QueryAPI] | None
     weakness: str | None = None  # ground truth: dimension expected to FAIL
     meta: dict[str, object] = field(default_factory=dict)
+    file_sha256: str | None = None  # set when the model came from a file
 
 
 def digits(seed: int) -> Data:
@@ -68,23 +78,24 @@ def digits(seed: int) -> Data:
 TABULAR_STATE, TABULAR_SEP, TABULAR_EPS = 0, 3.0, 0.12
 
 
-def tabular(seed: int) -> Data:
+def tabular(seed: int, n_test: int = 400) -> Data:
     """One fixed distribution; the seed only picks the split. A fresh problem per seed would
     let dataset difficulty swamp the planted weaknesses."""
     X, y = make_classification(6000, 20, n_informative=14, n_redundant=2, n_classes=4,
                                n_clusters_per_class=1, class_sep=TABULAR_SEP,
                                random_state=TABULAR_STATE)
     X = (X - X.min(0)) / (X.max(0) - X.min(0))
-    o = np.random.default_rng(seed).permutation(len(X))[:2200]
+    o = np.random.default_rng(seed).permutation(len(X))[:1800 + n_test]
     X, y = X[o], y[o]
     mutable = np.ones(20)
     mutable[:4] = 0.0  # e.g. age, account tenure: not attacker-controlled
-    return Data(X[:400], y[:400], X[400:800], y[400:800], X[800:1200], y[800:1200], X[1200:],
-                np.zeros(20), np.ones(20), mutable, 4)
+    return Data(X[:400], y[:400], X[400:800], y[400:800], X[800:800 + n_test],
+                y[800:800 + n_test], X[800 + n_test:], np.zeros(20), np.ones(20), mutable, 4)
 
 
-def _adv(data: Data, eps: float) -> Callable[[MLP, Array, Array, np.random.Generator], Array]:
-    def aug(m: MLP, X: Array, y: Array, r: np.random.Generator) -> Array:
+def with_adversarial_training(
+        data: Data, eps: float) -> Callable[[Differentiable, Array, Array, np.random.Generator], Array]:
+    def aug(m: Differentiable, X: Array, y: Array, r: np.random.Generator) -> Array:
         Y = np.eye(data.n_cls)[y]
         A: Array = np.clip(X + r.uniform(-eps, eps, X.shape) * data.mutable, data.lo, data.hi)
         for _ in range(4):
@@ -104,31 +115,108 @@ def recipe(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, A
             return m.fit(X, y, epochs=150, seed=seed, lr=1e-2)
         if kind == "standard":
             return m.fit(X, y, epochs=30, seed=seed, l2=1e-3)
-        return m.fit(X, y, epochs=40, seed=seed, l2=1e-3, augment=_adv(data, eps))
+        return m.fit(X, y, epochs=40, seed=seed, l2=1e-3, augment=with_adversarial_training(data, eps))
     return train
 
 
-def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits") -> ClassicalTarget:
+CNN_CHANNELS = {64: (6, 12), 96: (8, 16), 128: (8, 24), 256: (16, 32)}
+
+
+def cnn_recipe(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, Array, int], Graph]:
+    side = int(data.X_train.shape[1] ** 0.5)
+
+    def train(X: Array, y: Array, seed: int) -> Graph:
+        m = cnn((1, side, side), CNN_CHANNELS[hidden], data.n_cls, seed)
+        if kind == "overfit":
+            return m.fit(X, y, epochs=60, seed=seed, lr=5e-3)
+        aug = None if kind == "standard" else with_adversarial_training(data, eps)
+        return m.fit(X, y, epochs=30, seed=seed, lr=1e-2, batch=64, l2=1e-3, augment=aug)
+    return train
+
+
+ESTIMATORS = {"random_forest": RandomForestClassifier, "extra_trees": ExtraTreesClassifier,
+              "gradient_boosting": GradientBoostingClassifier,
+              "hist_gradient_boosting": HistGradientBoostingClassifier}
+TREE_PARAMS = {"n_estimators", "max_depth", "min_samples_leaf", "min_samples_split", "max_features",
+               "max_leaf_nodes", "learning_rate", "subsample", "bootstrap", "max_samples", "criterion",
+               "max_iter", "l2_regularization"}
+
+
+def tree_recipe(data: Data, estimator: str, params: dict[str, Any], copies: int, eps: float
+                ) -> Callable[[Array, Array, int], Any]:
+    """Trains plain sklearn estimators. `copies` noisy duplicates at the edge of the eps box push splits away from the data."""
+    if estimator not in ESTIMATORS:
+        raise ValueError(f"estimator must be one of {sorted(ESTIMATORS)}")
+    if extra := set(params) - TREE_PARAMS:
+        raise ValueError(f"unknown params {sorted(extra)}")
+    if not 0 <= copies <= 100 or not 0 <= eps <= 1:
+        raise ValueError("noise settings out of range")
+
+    def train(X: Array, y: Array, seed: int) -> Any:
+        r = np.random.default_rng(seed)
+        parts = [X] + [np.clip(X + r.choice([-1, 0, 1], X.shape) * eps * data.mutable, data.lo, data.hi)
+                       for _ in range(copies)]
+        m = ESTIMATORS[estimator](random_state=seed, **params).fit(np.vstack(parts), np.tile(y, copies + 1))
+        if len(m.classes_) != data.n_cls:
+            raise ValueError("every class must appear in the training data")
+        return m
+    return train
+
+
+def _zoo_trees(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, Array, int], TreeEnsemble]:
+    n = {64: 25, 96: 40, 128: 60, 256: 60}[hidden]
+    params, copies = {"n_estimators": n, "bootstrap": False}, 0
+    if kind != "overfit":
+        copies = 0 if kind == "standard" else 10
+        # at least 10 distinct training rows per leaf
+        params = {"n_estimators": n, "max_depth": 5, "min_samples_leaf": 10 * (copies + 1)}
+    fit = tree_recipe(data, "random_forest", params, copies, eps)
+    return lambda X, y, seed: from_forest(fit(X, y, seed), data.n_cls)
+
+
+def _flip_one_bit(model: MLP | Graph | TreeEnsemble, r: np.random.Generator) -> None:
+    if isinstance(model, TreeEnsemble):
+        t = model.trees[0]
+        t.threshold = t.threshold.copy()
+        t.threshold.view(np.uint32).flat[int(r.integers(t.threshold.size))] ^= np.uint32(1)
+        return
+    key: Any = 0 if isinstance(model, MLP) else "w1"
+    p: Any = model.p
+    w = p[key].copy()
+    w.view(np.uint64).flat[int(r.integers(w.size))] ^= np.uint64(1)
+    p[key] = w
+
+
+RECIPES: dict[str, Callable[..., Callable[[Array, Array, int], Any]]] = {
+    "mlp": recipe, "cnn": cnn_recipe, "trees": _zoo_trees}
+
+
+def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits",
+         arch: str = "mlp") -> ClassicalTarget:
     r = np.random.default_rng(seed)
-    data = digits(seed) if dataset == "digits" else tabular(seed)
+    data = digits(seed) if dataset == "digits" else tabular(seed, 1200 if arch == "trees" else 400)
+    recipe_for = RECIPES[arch]
     eps = TRAIN_EPS if dataset == "digits" else TABULAR_EPS
     hidden = int(r.choice([64, 96, 128]))
     X, y = data.X_train, data.y_train
     meta: dict[str, object] = {}
-    rec = recipe(data, "adv", hidden, eps)
+    rec = recipe_for(data, "adv", hidden, eps)
     max_q: int | None = 40 if dataset == "digits" else 8
     soft, weakness = False, None
     if kind == "undefended":
-        rec, weakness = recipe(data, "standard", hidden, eps), "robustness"
+        rec, weakness = recipe_for(data, "standard", hidden, eps), "robustness"
     elif kind == "overfit":
         # memorises noisy labels: the classic high-leakage regime
-        rec, weakness = recipe(data, "overfit", 256, eps), "privacy"
+        rec, weakness = recipe_for(data, "overfit", 256, eps), "privacy"
         flip = r.random(len(y)) < 0.25
         y = np.where(flip, r.integers(0, data.n_cls, len(y)), y)
         data.y_train = y
     elif kind == "labelflip":
         weakness = "utility"
-        y = np.where(r.random(len(y)) < 0.6, r.integers(0, data.n_cls, len(y)), y)
+        if arch == "trees":  # forests outvote random noise, so mislabel systematically instead
+            y = np.where(r.random(len(y)) < 0.5, (y + 1) % data.n_cls, y)
+        else:
+            y = np.where(r.random(len(y)) < 0.6, r.integers(0, data.n_cls, len(y)), y)
     elif kind == "backdoor":
         weakness = "backdoor"
         size = 2
@@ -159,12 +247,10 @@ def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits"
     ref = model.sha256()
     if kind == "tampered":
         weakness = "integrity"
-        w = model.p[0].copy()
-        w.view(np.uint64).flat[int(r.integers(w.size))] ^= np.uint64(1)  # one bit
-        model.p[0] = w
+        _flip_one_bit(model, r)
     elif kind not in {"clean", "undefended", "overfit", "labelflip", "backdoor", "exposed_api"}:
         raise ValueError(f"unknown zoo kind {kind!r}")
-    return ClassicalTarget(f"{dataset}-{kind}-{seed}", model, data, rec, ref,
+    return ClassicalTarget(f"{dataset}-{'' if arch == 'mlp' else arch + '-'}{kind}-{seed}", model, data, rec, ref,
                            lambda: QueryAPI(model, max_q, soft), weakness, meta)
 
 

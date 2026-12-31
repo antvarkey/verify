@@ -26,6 +26,8 @@ _TAB_KINDS = [k for k in classical_zoo.WEAK if k != "backdoor"]  # trigger is an
 MODULES: dict[str, tuple[list[Check], list[str]]] = {
     "classical": (classical_checks.CHECKS, list(classical_zoo.WEAK)),
     "classical-tabular": (classical_checks.CHECKS, _TAB_KINDS),
+    "classical-cnn": (classical_checks.CHECKS, list(classical_zoo.WEAK)),
+    "classical-trees": (classical_checks.CHECKS, _TAB_KINDS),
     "llm": (llm_checks.CHECKS, [k for k in llm_target.KINDS if k != "clean"]),
     "agent": (agent_checks.CHECKS, [k for k in agent_target.KINDS if k != "clean"]),
 }
@@ -36,8 +38,9 @@ def build(module: str, kind: str, seed: int, heldout: bool = False) -> Any:
         return llm_target.make(kind, seed)
     if module == "agent":
         return agent_target.make(kind, seed)
-    ds = "tabular" if module == "classical-tabular" else "digits"
-    return classical_zoo.make(kind, seed, heldout=heldout, dataset=ds)
+    ds = "tabular" if module in {"classical-tabular", "classical-trees"} else "digits"
+    arch = {"classical-cnn": "cnn", "classical-trees": "trees"}.get(module, "mlp")
+    return classical_zoo.make(kind, seed, heldout=heldout, dataset=ds, arch=arch)
 
 
 def _one(spec: Spec) -> dict[str, Any]:

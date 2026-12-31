@@ -32,10 +32,10 @@ jobs:
   zoo:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 120  # the CNN zoo trains about 17 networks per model
     strategy:
       fail-fast: false
-      matrix: {module: [classical, classical-tabular, llm, agent]}
+      matrix: {module: [classical, classical-tabular, classical-cnn, classical-trees, llm, agent]}
     steps:
       - name: checkout  # actions/checkout@v4 cannot resolve this repo's SHA-256 commit IDs
         env: {TOKEN: "${{ github.token }}"}
