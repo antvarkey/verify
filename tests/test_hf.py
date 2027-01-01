@@ -245,6 +245,7 @@ def test_page_rejects_other_sites_and_bad_input(page):
                 {"model": "a", "url": here, "sample": 7}):
         assert page.req("POST", "/api/run", bad, **{"X-Key": key})[0] == 400
     assert json.loads(page.req("GET", "/api/models")[1]) == [{"model": "a/b", "size_gb": 8.0}]
+    assert "Tested models" in page.req("GET", "/dashboard")[1]
     assert page.req("GET", "/nope")[0] == 404
 
 

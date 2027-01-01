@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import hf
+from . import dashboard, hf
 
 PAGE = Path(__file__).with_name("ui.html")
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -125,6 +125,9 @@ def make_server(root: Path, port: int, out: str) -> ThreadingHTTPServer:
                 return
             if self.path == "/":
                 self._send(200, PAGE.read_text().replace("__KEY__", key).encode(),
+                           "text/html; charset=utf-8")
+            elif self.path == "/dashboard":
+                self._send(200, dashboard.render(runner.out, root / "policies").encode(),
                            "text/html; charset=utf-8")
             elif self.path == "/api/models":
                 try:

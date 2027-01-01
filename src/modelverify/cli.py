@@ -6,13 +6,14 @@ import os
 import sys
 import threading
 import time
+import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from . import doctor, hf, prereg, split, ui
+from . import dashboard, doctor, hf, prereg, split, ui
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -220,6 +221,9 @@ def main(argv: list[str] | None = None) -> int:
     fr.add_argument("--sample", type=float, default=1.0)
     fr.add_argument("--work", default="work", help="downloads")
     fr.add_argument("--out", default="parts")
+    db = sp.add_parser("dashboard", help="one page showing every model tested so far")
+    db.add_argument("folder", help="where results are kept; the page is written here")
+    db.add_argument("--add", nargs="+", default=[], help="copy in these result folders or zips")
     mg = sp.add_parser("merge", help="one scorecard from parts run on different machines")
     mg.add_argument("paths", nargs="+", help="zip files or folders")
     mg.add_argument("--out", default="runs")
@@ -292,6 +296,14 @@ def main(argv: list[str] | None = None) -> int:
         except (RuntimeError, ValueError) as e:
             raise SystemExit(f"stopped: {e}") from e
         return write_card(card, out / "merged")
+    if a.cmd == "dashboard":
+        try:
+            for src in a.add:
+                dashboard.add(Path(src), Path(a.folder))
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
+            raise SystemExit(f"cannot add results: {e}") from e
+        print(dashboard.write(Path(a.folder), root / "policies"))
+        return 0
     if a.cmd == "merge":
         try:
             card = split.merge(a.paths, root / "policies/llm.yaml")

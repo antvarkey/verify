@@ -24,6 +24,7 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 | See today's trending models | `modelverify hf list` |
 | Verify a model running on this computer, from a web page | `modelverify ui` |
 | The same from the command line | `modelverify run --module llm --base-url http://127.0.0.1:8080/v1 --model NAME` (up to ~11k calls) |
+| One page of every model tested | `modelverify dashboard results --add modelverify-results.zip` |
 | Compare models | `modelverify compare runs/*/scorecard.json` (includes tokens used) |
 | Measure the verifier itself | `modelverify zoo-eval --clean 8 --weak 3 --smoke` |
 | Run with no network or secrets | `scripts/isolated.sh <command>` (Linux) |
@@ -61,6 +62,8 @@ and choose Run all. Colab runs half of the checks, starts the other half on Kagg
 Connecting Kaggle takes one secret, explained in the notebook; without it Colab does everything.
 Checks that Kaggle does not finish are run in Colab. The merge refuses halves that differ in
 model file, llama.cpp version, seed, sample size or policy, and blocks if a check is missing.
+Results are added to `modelverify/` in your Google Drive, where `dashboard.html` shows every model
+tested so far.
 This route tests the compressed (GGUF) file, so its result is about that file and not the original.
 
 To test a model on your own machine, serve it with any OpenAI-compatible server and use
