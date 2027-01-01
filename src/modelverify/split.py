@@ -10,6 +10,7 @@ import json
 import os
 import queue
 import shutil
+import site
 import subprocess
 import sys
 import tarfile
@@ -135,10 +136,17 @@ def fetch_model(repo: str, file: str, work: Path) -> tuple[Path, str]:
     return download(url, work / Path(file).name, sums[file]), sums[file]
 
 
+def lib_env() -> dict[str, str]:
+    """Only what llama.cpp needs: no tokens. Includes CUDA libraries installed through pip."""
+    found = [str(p) for d in site.getsitepackages() for p in sorted(Path(d).glob("nvidia/*/lib"))]
+    return {"PATH": os.environ["PATH"], "HOME": tempfile.gettempdir(), "LD_LIBRARY_PATH":
+            ":".join(filter(None, [os.environ.get("LD_LIBRARY_PATH", ""), *found]))}
+
+
 def _sees_gpu(exe: Path) -> bool:
     try:
         r = subprocess.run([str(exe), "--list-devices"], capture_output=True, text=True,  # noqa: S603
-                           timeout=60, check=False)
+                           timeout=60, check=False, env=lib_env())
     except (OSError, subprocess.TimeoutExpired):
         return False
     return r.returncode == 0 and "CUDA" in r.stdout + r.stderr
@@ -178,8 +186,7 @@ def engine(work: Path) -> Path:
 
 
 def serve(exe: Path, model: Path, port: int, gpu: str | None, log: Path) -> subprocess.Popen[bytes]:
-    env = {"PATH": os.environ["PATH"], "HOME": str(log.parent),
-           "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", "")}  # no tokens for the server
+    env = lib_env()
     if gpu is not None:
         env["CUDA_VISIBLE_DEVICES"] = gpu
     cmd = [str(exe), "-m", str(model), "--host", "127.0.0.1", "--port", str(port), "--jinja",

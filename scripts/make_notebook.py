@@ -34,6 +34,7 @@ pip install -q uv
 uv venv -q --allow-existing --python 3.13 .venv
 uv pip install -q --python .venv/bin/python --require-hashes -r requirements.lock
 uv pip install -q --python .venv/bin/python --no-deps .
+uv pip install -q --python .venv/bin/python nvidia-cublas-cu12==12.8.5.5 nvidia-cuda-runtime-cu12==12.8.90
 echo ready"""),
     (CODE, """!cd /tmp/mv && OMP_NUM_THREADS=1 .venv/bin/modelverify gguf "{MODEL}" "{FILE}" --part {PART} --sample {SAMPLE} --work /tmp/mv/work --out {HOME}/{PART}"""),
     (CODE, """# Save this half. On Kaggle it is already in the Output tab as kaggle.zip.
