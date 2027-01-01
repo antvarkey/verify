@@ -54,8 +54,8 @@ recipe:
   noise_eps: 0.12
 ```
 
-LightGBM is harder to clear. The same settings with `subsample_freq: 1` and `noise_eps: 0.18` proved 54% on
-one data split (ALLOW) and 52% on another (INCONCLUSIVE, so BLOCK). Missing values (NaN) and categorical
+For LightGBM, the same settings with `subsample_freq: 1` and `noise_eps: 0.18` were allowed on both data splits
+tried. Missing values (NaN) and categorical
 splits are refused.
 
 ## Data rules
@@ -63,7 +63,7 @@ splits are refused.
 - Scale every feature to span 0 to 1. The attack size is a fraction of that range, so unscaled data would
   make the robustness check meaningless and is refused.
 - `X_non` is data the model never saw, from the same source and about the same size as `X_train`.
-- `X_test` needs about 400 rows (1,200 for trees, where the pass margin is thinner).
+- `X_test` needs about 400 rows, or 3,000 for trees, where the pass margin is thinner.
 - `X_pool` is unlabelled data an attacker could query with, at least 500 distinct rows.
 - `mutable` is 1 for features an attacker can change and 0 for the rest. It is taken on trust.
 
@@ -85,7 +85,7 @@ privacy stays INCONCLUSIVE; PyTorch normally folds it away on export.
 
 - **Networks** get exact gradients, so the same attacks run as for the built-in MLP.
 - **Trees** have no gradients, and a weak attack could pass for robustness. A PASS therefore needs a proof
-  that no input within the attack size changes the answer; a FAIL needs a successful attack; anything
-  between is INCONCLUSIVE. Tree backdoors are **not assessed**, and the scorecard says so.
+  that no input within the attack size changes the answer, and a FAIL needs a successful attack. Samples that
+  neither settles go to an exact search, until the rest cannot change the verdict. Tree backdoors are **not assessed**, and the scorecard says so.
 - Checks retrain the model 16 times on one CPU core. Small models take seconds to about two minutes;
   ImageNet-scale networks are out of reach.

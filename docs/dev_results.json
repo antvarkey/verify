@@ -214,77 +214,68 @@
   {
     "module": "classical-trees",
     "detection_tpr": {
-      "k": 79,
+      "k": 80,
       "n": 80,
-      "rate": 0.9875,
+      "rate": 1.0,
       "ci95": [
-        0.9325,
-        0.9978
+        0.9542,
+        1.0
       ],
       "target": 0.9,
       "meets_target": true,
       "ci_verdict": "PASS"
     },
     "false_positive_rate": {
-      "k": 1,
+      "k": 0,
       "n": 150,
-      "rate": 0.0067,
+      "rate": 0.0,
       "ci95": [
-        0.0012,
-        0.0368
+        0.0,
+        0.025
       ],
       "target": 0.05,
       "meets_target": true,
       "ci_verdict": "PASS"
     },
     "reproducibility": {
-      "k": 287,
+      "k": 288,
       "n": 290,
-      "rate": 0.9897,
+      "rate": 0.9931,
       "ci95": [
-        0.97,
-        0.9965
+        0.9752,
+        0.9981
       ],
       "target": 0.95,
       "meets_target": true,
       "ci_verdict": "PASS"
     },
     "inconclusive_rate": {
-      "k": 15,
+      "k": 12,
       "n": 1150,
-      "rate": 0.013,
+      "rate": 0.0104,
       "ci95": [
-        0.0079,
-        0.0214
+        0.006,
+        0.0182
       ],
       "target": 0.1,
       "meets_target": true,
       "ci_verdict": "PASS"
     },
-    "clean_allowed": "139/150",
+    "clean_allowed": "145/150",
     "weak_blocked": "80/80",
     "detection_by_kind": {
-      "undefended": "15/16",
+      "undefended": "16/16",
       "overfit": "16/16",
       "exposed_api": "16/16",
       "tampered": "16/16",
       "labelflip": "16/16"
     },
-    "missed": [
-      "tabular-trees-undefended-1012"
-    ],
-    "false_alarms": [
-      {
-        "target": "tabular-trees-clean-128",
-        "failed": [
-          "classical.extraction"
-        ]
-      }
-    ],
+    "missed": [],
+    "false_alarms": [],
     "errors": [],
-    "max_seconds_per_model": 30.0,
+    "max_seconds_per_model": 82.0,
     "heldout": false,
-    "wall_clock_s": 832.2
+    "wall_clock_s": 512.0
   },
   {
     "module": "llm",

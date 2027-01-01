@@ -30,5 +30,6 @@ All six misses are `undefended` forests (10/16 caught). Every other weakness was
 
 ### What follows
 
-Thresholds stay as they are. These held-out models are now spent for trees: a changed tree check needs a new
-seed range and an amendment before it is tested again.
+Thresholds stay as they are. These held-out models are now spent for trees, and the tool refuses to
+use them again. Amendment A1 in `preregistration/prereg.yaml` proposes an improved check and a fresh seed
+range. It was developed on dev models only and does not change the result above.

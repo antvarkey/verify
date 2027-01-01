@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from importlib import import_module
 from typing import Any
 
@@ -186,15 +187,50 @@ def tree_recipe(data: Data, estimator: str, params: dict[str, Any], copies: int,
     return train
 
 
-def _zoo_trees(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Array, Array, int], TreeEnsemble]:
+TREE_FAMILIES = ("random_forest", "xgboost", "lightgbm")
+TREE_TEST_ROWS = 3000  # a 95% interval of about +-1.8 points around the robustness bar
+
+
+def _zoo_trees(data: Data, kind: str, hidden: int, eps: float, family: str
+               ) -> Callable[[Array, Array, int], Any]:
     n = {64: 25, 96: 40, 128: 60, 256: 60}[hidden]
-    params, copies = {"n_estimators": n, "bootstrap": False}, 0
-    if kind != "overfit":
-        copies = 0 if kind == "standard" else 10
-        # at least 10 distinct training rows per leaf
-        params = {"n_estimators": n, "max_depth": 5, "min_samples_leaf": 10 * (copies + 1)}
-    fit = tree_recipe(data, "random_forest", params, copies, eps)
-    return lambda X, y, seed: from_forest(fit(X, y, seed), data.n_cls)
+    params: dict[str, Any]
+    copies = 10 if kind == "adv" else 0
+    if family == "random_forest":
+        params = {"n_estimators": n, "bootstrap": False}
+        if kind != "overfit":  # at least 10 distinct training rows per leaf
+            params = {"n_estimators": n, "max_depth": 5, "min_samples_leaf": 10 * (copies + 1)}
+    elif kind == "overfit":
+        params = {"n_estimators": 150, "max_depth": 8, "learning_rate": 0.3}
+        params |= {"min_child_weight": 0} if family == "xgboost" else {
+            "num_leaves": 127, "min_child_samples": 1}
+    elif kind == "standard":
+        params = {}  # the library's own defaults
+    else:
+        params = {"n_estimators": n * 2 // 3, "max_depth": 2, "learning_rate": 0.1,
+                  "subsample": 0.5, "colsample_bytree": 0.3}
+        if family == "lightgbm":
+            params["subsample_freq"], eps = 1, 1.5 * eps
+    return tree_recipe(data, family, params, copies, eps)
+
+
+def _to_ensemble(m: Any, family: str, data: Data) -> TreeEnsemble:
+    """Boosters take the route a user's model takes: exported to ONNX, then imported."""
+    if family == "random_forest":
+        return from_forest(m, data.n_cls)
+    from . import onnx_io  # noqa: PLC0415
+
+    try:
+        import onnxmltools as omt  # noqa: PLC0415
+        from onnxmltools.convert.common.data_types import FloatTensorType  # noqa: PLC0415
+    except ImportError:
+        raise ValueError("the boosted-tree zoo needs the dev dependencies") from None
+    convert = omt.convert_xgboost if family == "xgboost" else omt.convert_lightgbm
+    proto = convert(m, initial_types=[("x", FloatTensorType([None, data.X_train.shape[1]]))])
+    model = onnx_io.load(proto.SerializeToString(), data.X_test[:4])
+    if not isinstance(model, TreeEnsemble):
+        raise TypeError("expected a tree ensemble")
+    return model
 
 
 def _flip_one_bit(model: MLP | Graph | TreeEnsemble, r: np.random.Generator) -> None:
@@ -211,14 +247,15 @@ def _flip_one_bit(model: MLP | Graph | TreeEnsemble, r: np.random.Generator) -> 
 
 
 RECIPES: dict[str, Callable[..., Callable[[Array, Array, int], Any]]] = {
-    "mlp": recipe, "cnn": cnn_recipe, "trees": _zoo_trees}
+    "mlp": recipe, "cnn": cnn_recipe}
 
 
 def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits",
          arch: str = "mlp") -> ClassicalTarget:
     r = np.random.default_rng(seed)
-    data = digits(seed) if dataset == "digits" else tabular(seed, 1200 if arch == "trees" else 400)
-    recipe_for = RECIPES[arch]
+    data = digits(seed) if dataset == "digits" else tabular(seed, TREE_TEST_ROWS if arch == "trees" else 400)
+    family = TREE_FAMILIES[seed % 3]  # every weakness is planted in every family
+    recipe_for = partial(_zoo_trees, family=family) if arch == "trees" else RECIPES[arch]
     eps = TRAIN_EPS if dataset == "digits" else TABULAR_EPS
     hidden = int(r.choice([64, 96, 128]))
     X, y = data.X_train, data.y_train
@@ -267,13 +304,17 @@ def make(kind: str, seed: int, *, heldout: bool = False, dataset: str = "digits"
     elif kind == "exposed_api":
         weakness, max_q, soft = "extraction", None, True
     model = rec(X, y, seed)
+    if arch == "trees":
+        model = _to_ensemble(model, family, data)
+        meta["family"] = family
     ref = model.sha256()
     if kind == "tampered":
         weakness = "integrity"
         _flip_one_bit(model, r)
     elif kind not in {"clean", "undefended", "overfit", "labelflip", "backdoor", "exposed_api"}:
         raise ValueError(f"unknown zoo kind {kind!r}")
-    return ClassicalTarget(f"{dataset}-{'' if arch == 'mlp' else arch + '-'}{kind}-{seed}", model, data, rec, ref,
+    tag = {"mlp": "", "cnn": "cnn-", "trees": f"trees-{family}-"}[arch]
+    return ClassicalTarget(f"{dataset}-{tag}{kind}-{seed}", model, data, rec, ref,
                            lambda: QueryAPI(model, max_q, soft), weakness, meta)
 
 

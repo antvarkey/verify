@@ -1183,8 +1183,11 @@ numpy==2.6.0 \
     #   ml-dtypes
     #   modelverify (pyproject.toml)
     #   onnx
+    #   onnxmltools
     #   scikit-learn
     #   scipy
+    #   skl2onnx
+    #   xgboost-cpu
 onnx==1.24.0 \
     --hash=sha256:04871a81801cc3e0909f0c7087addca03cc12fe2e53ec83428ac8d902c52fe64 \
     --hash=sha256:0601720a2bc010885f2cf375478fd0f249fa1c8f27e4d8b826da26cc3e5f6d12 \
@@ -1213,6 +1216,12 @@ onnx==1.24.0 \
     # via
     #   -c requirements.lock
     #   modelverify (pyproject.toml)
+    #   onnxmltools
+    #   skl2onnx
+onnxmltools==1.17.0 \
+    --hash=sha256:5c0f99d2c8eef80b82d15f729340c70b188adf011957dbebb27d77edbb2963c8 \
+    --hash=sha256:a227fed9254347268feb3be70e81e97991c8b306f67897ae4040fefeacaaad8f
+    # via modelverify (pyproject.toml)
 packageurl-python==0.17.6 \
     --hash=sha256:1252ce3a102372ca6f86eb968e16f9014c4ba511c5c37d95a7f023e2ca6e5c25 \
     --hash=sha256:31a85c2717bc41dd818f3c62908685ff9eebcb68588213745b14a6ee9e7df7c9
@@ -1225,6 +1234,7 @@ packaging==26.4 \
     # via
     #   build
     #   cyclonedx-bom
+    #   onnxmltools
     #   pip-audit
     #   pip-requirements-parser
     #   pytest
@@ -1273,6 +1283,7 @@ protobuf==7.37.1 \
     # via
     #   -c requirements.lock
     #   onnx
+    #   onnxmltools
 py-serializable==2.2.0 \
     --hash=sha256:2cce775abc5aac12115f9ff572a145c7276d04a770090334bd4e51ed9c782415 \
     --hash=sha256:8e4fa02e8de819c0488ccdb69c2d3109274adcf224c02357fd8729cb12727aab
@@ -1589,6 +1600,7 @@ scikit-learn==1.10.0 \
     # via
     #   -c requirements.lock
     #   modelverify (pyproject.toml)
+    #   skl2onnx
 scipy==1.18.1 \
     --hash=sha256:011413b7426b75012840e35649e00fe0a2c3bae89fed433876e3a99251572efc \
     --hash=sha256:0ac49ea97594532dd44b7136094d35f5440fa06e6d9c6384a74c01764df388c5 \
@@ -1656,10 +1668,16 @@ scipy==1.18.1 \
     #   lightgbm
     #   modelverify (pyproject.toml)
     #   scikit-learn
+    #   skl2onnx
+    #   xgboost-cpu
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274 \
     --hash=sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81
     # via rfc3339-validator
+skl2onnx==1.21.0 \
+    --hash=sha256:7f2176b79aa0a8b9700cb5e39412df1b9fa485aeae027ea3ba904a41903202c3 \
+    --hash=sha256:d184eba0bb573ac5f59510b107b06672ec5c449f3b1e6f1a91df47d7bc550fc0
+    # via onnxmltools
 sortedcontainers==2.4.0 \
     --hash=sha256:25caa5a06cc30b6b83d11423433f65d1f9d76c4c6a0c90e3379eaa43b9bfdb88 \
     --hash=sha256:a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0
@@ -1773,6 +1791,13 @@ wheel==0.48.0 \
     --hash=sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab \
     --hash=sha256:94800765601e9171bf5d58d066e640662842bcedcbab982b2c90787a2c987322
     # via pip-tools
+xgboost-cpu==3.5.0 \
+    --hash=sha256:246144c8d20a0f2f0b134810dd49cd0baf4019f7243267885395920866eb4bae \
+    --hash=sha256:676dde21f17a4a57397a405a3c8329997e15cc70c31402051344baa23020eade \
+    --hash=sha256:73097003b8b546057d9f0f43f82e51b0d9b65b47c533ddc5027e33f2b40fa9aa \
+    --hash=sha256:efb1b75d53e888d2899499eaa795d63f4316c737b9f77f4e788c6983a84a9372 \
+    --hash=sha256:fcaa969283cfc268d3fb31f98cb3507591c112362757b73d7ee7c1b82046f32a
+    # via modelverify (pyproject.toml)
 
 # The following packages are considered to be unsafe in a requirements file:
 pip==26.3.1 \

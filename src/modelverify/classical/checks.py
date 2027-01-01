@@ -71,14 +71,26 @@ class Evasion(Check):
         open_ = np.flatnonzero(~proven)  # proven samples cannot be broken, so skip them
         held = model.attack(X[open_], y[open_], lo[open_], hi[open_], ctx.rng,
                             steps=int(ctx.param("steps")), restarts=int(ctx.param("restarts")))
-        k = int(proven.sum())
-        upper = ctx.interval(k + int(held.sum()), n)
+        budget, left = int(ctx.param("exact_budget")), open_[held].tolist()
+        unknown = 0  # neither proven nor broken, even by the exact search
+        while left and not self._settled(ctx, int(proven.sum()), unknown + len(left), n):
+            i = left.pop()
+            r = model.resolve(X[i], int(y[i]), lo[i], hi[i], budget)
+            proven[i], unknown = r is True, unknown + (r is None)
+        k, undecided = int(proven.sum()), unknown + len(left)
+        upper = ctx.interval(k + undecided, n)
         res = ctx.rate_result(self, "certified_robust_accuracy", k, n, eps=eps,
                               others=[Measurement.from_interval("robust_accuracy_under_attack", upper)],
-                              notes=["PASS uses the certified lower bound, FAIL the attack"])
+                              notes=["PASS uses the certified lower bound, FAIL the attack",
+                                     f"{undecided} of {n} samples left undecided"])
         if res.verdict is Verdict.FAIL and self._attack_verdict(ctx, upper) is not Verdict.FAIL:
             res.verdict = Verdict.INCONCLUSIVE
         return res
+
+    def _settled(self, ctx: RunContext, proven: int, undecided: int, n: int) -> bool:
+        """True once the undecided samples cannot change the verdict, whichever way they fall."""
+        low, high = (self._attack_verdict(ctx, ctx.interval(k, n)) for k in (proven, proven + undecided))
+        return low is Verdict.PASS or high is Verdict.FAIL
 
     @staticmethod
     def _attack_verdict(ctx: RunContext, upper: Interval) -> Verdict:

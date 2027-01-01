@@ -1,5 +1,6 @@
 """Tree ensembles. They have no gradients, so robustness is bracketed instead: a leaf-directed
-attack gives an upper bound on robust accuracy and interval analysis gives a proven lower bound."""
+attack gives an upper bound on robust accuracy, interval analysis gives a proven lower bound, and an
+exact search settles the samples in between."""
 
 from __future__ import annotations
 
@@ -30,6 +31,8 @@ class TreeEnsemble:
         self.trees, self.base, self.d_in, self.link = trees, np.asarray(base, float), d_in, link
         self.n_cls = len(self.base)
         self._boxes = [self._leaf_boxes(t) for t in trees]
+        self._flat = [np.concatenate([b[i] for b in self._boxes]) for i in range(3)]
+        self._owner = np.repeat(np.arange(len(trees)), [len(b[0]) for b in self._boxes])
 
     def _leaf_boxes(self, t: Tree) -> tuple[Array, Array, Array]:
         n = len(t.feature)
@@ -103,36 +106,82 @@ class TreeEnsemble:
         """Greedy search: hop to the nearest point of a reachable leaf that lowers the margin most.
         Returns the boolean 'still correct' vector."""
         robust = np.asarray(self.predict(X) == y)
-        blo = np.vstack([b[0] for b in self._boxes])
-        bhi = np.vstack([b[1] for b in self._boxes])
+        blo, bhi, _ = self._flat
         inside = np.nextafter(blo, np.float32(np.inf))  # smallest value that goes right
         flo, fhi = np.asarray(lo, np.float32), np.asarray(hi, np.float32)
         for r in range(restarts):
             live = np.flatnonzero(robust)
-            if not len(live):
-                break
-            A = np.asarray(X[live], np.float32)
-            if r:
-                A = np.asarray(rng.uniform(lo[live], hi[live]), np.float32)
-            a, b, yy = flo[live], fhi[live], y[live]
-            A = np.clip(A, a, b)
-            best = self.margin(A, yy)
-            reach = ((a[:, None] <= bhi) & (b[:, None] > blo)).all(2)
+            start = rng.uniform(lo[live], hi[live]) if r else X[live]
+            A = np.clip(np.asarray(start, np.float32), flo[live], fhi[live])
+            best = self.margin(A, y[live])
             for _ in range(steps):
-                # `width` random reachable leaves per sample; unreachable ones sort last
-                key = np.where(reach, rng.random(reach.shape), 2.0)
-                k = min(width, key.shape[1] - 1)
-                pick = np.argpartition(key, k, axis=1)[:, :k]
-                valid = np.take_along_axis(reach, pick, 1)
-                C = np.clip(np.clip(A[:, None], inside[pick], bhi[pick]), a[:, None], b[:, None])
-                m = self.margin(C.reshape(-1, self.d_in), np.repeat(yy, k)).reshape(-1, k)
-                m = np.where(valid, m, np.inf)
+                robust[live[best < 0]] = False
+                on = best >= 0  # a broken sample needs no more work
+                live, A, best = live[on], A[on], best[on]
+                if not len(live):
+                    break
+                a, b = flo[live][:, None], fhi[live][:, None]
+                # oversample leaves, then keep `width` per sample, reachable ones first
+                pick: Array = rng.integers(0, len(blo), (len(live), 6 * width))
+                reach: Array = ((a <= bhi[pick]) & (b > blo[pick])).all(2)
+                first = np.argsort(~reach, axis=1, kind="stable")[:, :width]
+                pick = np.take_along_axis(pick, first, 1)
+                reach = np.take_along_axis(reach, first, 1)
+                C = np.clip(np.clip(A[:, None], inside[pick], bhi[pick]), a, b)
+                m = np.full(reach.shape, np.inf)
+                m[reach] = self.margin(C[reach], np.broadcast_to(y[live][:, None], reach.shape)[reach])
                 j, rows = m.argmin(1), np.arange(len(A))
                 better = m[rows, j] < best
                 A = np.where(better[:, None], C[rows, j], A)
                 best = np.where(better, m[rows, j], best)
-            robust[live] &= self.predict(A) == yy
+            robust[live] &= self.predict(A) == y[live]
         return robust
+
+    def resolve(self, x: Array, y: int, lo: Array, hi: Array, budget: int) -> bool | None:
+        """Exact search for one sample: True if proven, False if broken by a real input, None if the
+        node budget ran out. Splits the box at a tree threshold until each piece is decided."""
+        (blo, bhi, val), tree = self._flat, self._owner
+        a0, b0 = np.asarray(lo, np.float32), np.asarray(hi, np.float32)
+        nt, spent = len(self._boxes), 0
+        for c in range(self.n_cls):
+            if c == y:
+                continue
+            gain, base = val[:, c] - val[:, y], self.base[c] - self.base[y]
+            todo = [(a0, b0, np.arange(len(tree)))]
+            while todo:
+                a, b, keep = todo.pop()
+                keep = keep[((a <= bhi[keep]) & (b > blo[keep])).all(1)]
+                g, t = gain[keep], tree[keep]
+                top, low = np.full(nt, -np.inf), np.full(nt, np.inf)
+                np.maximum.at(top, t, g)
+                np.minimum.at(low, t, g)
+                if base + top.sum() < -1e-6:
+                    continue  # nothing in this piece can reach class c
+                spent += 1
+                if spent > budget:
+                    return None
+                k = int((top - low).argmax())  # the tree whose leaf matters most
+                mine = np.flatnonzero(t == k)
+                leaf = keep[mine[g[mine].argmax()]]
+                # a real input in this piece, as close to the original as that leaf allows
+                p = np.clip(np.asarray(x, np.float32), a, b)
+                p = np.clip(p, np.nextafter(blo[leaf], np.float32(np.inf)), bhi[leaf])
+                if self.predict(p[None])[0] != y:
+                    return False
+                if len(mine) == 1:
+                    return None  # every tree is constant here yet the scores tie within rounding
+                over, under = np.flatnonzero(b > bhi[leaf]), np.flatnonzero(a <= blo[leaf])
+                left, right = (a, b.copy()), (a.copy(), b)
+                if len(over):
+                    f = int(over[0])
+                    cut, good = bhi[leaf, f], left
+                else:
+                    f = int(under[0])
+                    cut, good = blo[leaf, f], right
+                left[1][f], right[0][f] = cut, np.nextafter(cut, np.float32(np.inf))
+                bad = right if good is left else left
+                todo += [(*bad, keep), (*good, keep)]  # follow the promising side first
+        return True
 
     def sha256(self) -> str:
         h = hashlib.sha256(f"{self.d_in}|{self.link}".encode())

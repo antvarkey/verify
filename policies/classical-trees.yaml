@@ -13,7 +13,7 @@ checks:
   classical.evasion:
     direction: min
     threshold: 0.50
-    params: {eps: 0.12, steps: 20, restarts: 2}
+    params: {eps: 0.12, steps: 20, restarts: 1, exact_budget: 2000}
   classical.membership:
     direction: max
     threshold: 0.10

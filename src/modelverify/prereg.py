@@ -12,6 +12,19 @@ import yaml
 
 LOCK = "preregistration/prereg.lock.json"
 ACCESS = "preregistration/heldout_access.log"
+# First held-out seed. A module whose held-out models are spent moves to a fresh range by amendment.
+HELDOUT_SEEDS = {"classical-trees": 20_000}
+
+
+def heldout_base(module: str) -> int:
+    return HELDOUT_SEEDS.get(module, 10_000)
+
+
+def _spent(root: Path) -> set[tuple[str, int]]:
+    p = root / ACCESS
+    rows = [x.split("\t") for x in p.read_text().splitlines()] if p.exists() else []
+    # lines written before ranges were logged all used the original range
+    return {(r[1], int(r[3].removeprefix("seeds=")) if len(r) > 3 else 10_000) for r in rows}
 
 
 def _digests(root: Path) -> dict[str, str]:
@@ -38,7 +51,7 @@ def check_lock(root: Path) -> tuple[bool, str]:
 
 
 def authorise_heldout(root: Path, who: str, module: str, clean: int, weak: int) -> None:
-    """Held-out runs need frozen targets and always leave a trace."""
+    """Held-out runs need frozen targets, happen once per seed range and always leave a trace."""
     ok, msg = check_lock(root)
     if not ok:
         raise PermissionError(f"held-out zoo refused: pre-registration {msg}")
@@ -50,5 +63,8 @@ def authorise_heldout(root: Path, who: str, module: str, clean: int, weak: int) 
         raise PermissionError(f"held-out zoo refused: sample sizes must be {n}")
     if not who.strip():
         raise PermissionError("held-out runs need --who")
+    base = heldout_base(module)
+    if (module, base) in _spent(root):
+        raise PermissionError(f"held-out zoo refused: {module} seeds from {base} were already used")
     with (root / ACCESS).open("a", encoding="utf-8") as f:
-        f.write(f"{datetime.now(UTC).isoformat(timespec='seconds')}\t{module}\t{who}\n")
+        f.write(f"{datetime.now(UTC).isoformat(timespec='seconds')}\t{module}\t{who}\tseeds={base}\n")

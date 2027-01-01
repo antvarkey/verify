@@ -48,7 +48,9 @@ def test_heldout_is_guarded_and_logged(repo):
     with pytest.raises(PermissionError, match="--who"):
         prereg.authorise_heldout(repo, "", "llm", *size)
     prereg.authorise_heldout(repo, "me", "llm", *size)
-    assert (repo / prereg.ACCESS).read_text().strip().endswith("llm\tme")
+    assert (repo / prereg.ACCESS).read_text().strip().endswith("llm\tme\tseeds=10000")
+    with pytest.raises(PermissionError, match="already used"):
+        prereg.authorise_heldout(repo, "me", "llm", *size)
 
 
 def test_taxonomy():

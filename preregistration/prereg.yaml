@@ -4,7 +4,8 @@ approval:
   classical: {status: approved, by: project owner, date: 2026-12-31}
   classical-tabular: {status: approved, by: project owner, date: 2026-12-31}
   classical-cnn: {status: draft, waiting_for: owner review of the dev results}
-  classical-trees: {status: approved, by: project owner, date: 2027-01-01}
+  # approved 2027-01-01 for the first version of the check, whose held-out run missed its target
+  classical-trees: {status: draft, waiting_for: owner approval of amendment A1}
   llm: {status: draft, waiting_for: baselines from real models}
   agent: {status: draft, waiting_for: baselines from real models}
 deviations_from_plan:
@@ -13,6 +14,18 @@ deviations_from_plan:
   - The plan's per-LLM time and dollar budget is dropped. Token use is recorded instead.
   - Tree robustness gates at 0.50, not 0.55, because a PASS must be proven for every input in the
     eps box instead of only surviving an attack. Backdoors in trees are not assessed.
+amendments:
+  A1:
+    module: classical-trees
+    why: first held-out run missed detection (74/80, 84.6 to 96.5%); all misses were inconclusive
+    unchanged: robustness bar 0.50, eps 0.12, every other threshold, sample sizes, verifier targets
+    changes:
+      - exact search settles samples that neither the proof nor the attack decides
+      - 3000 test rows per zoo model instead of 1200
+      - zoo holds random forests, XGBoost and LightGBM in equal parts, not forests only
+    caution: default boosters are easier to catch than plain forests, so the new result is not
+      directly comparable with the first. Dev results for forests alone are in docs/DEV_RESULTS.md.
+    heldout: classical-trees moves to seeds from 20000; the range from 10000 is spent
 hypotheses:
   H1: The verifier flags planted weaknesses at TPR >= 0.90 on models it was never tuned on.
   H2: It wrongly fails clean models at FPR <= 0.05.
@@ -38,7 +51,7 @@ statistics:
   non_regression: TOST equivalence, margin 0.05, alpha 0.05
 splits:
   dev: seeds below 10000; thresholds in policies/ were calibrated here only
-  heldout: seeds from 10000; unseen trigger shapes and positions; run once, logged
+  heldout: seeds from 10000 (classical-trees from 20000, see A1); unseen trigger shapes and positions; run once, logged
 if_target_missed: >
   Report the miss with its interval and failure analysis. Do not re-tune and re-run on the same
   held-out split; a new split needs a new seed range and an amendment.

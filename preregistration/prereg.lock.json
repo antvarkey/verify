@@ -1,10 +1,10 @@
 {
   "files": {
-    "preregistration/prereg.yaml": "228c380379c03e032aa9f83a4be6e0ae27243a4eda2f04eecf5db66fb4b69b84",
+    "preregistration/prereg.yaml": "d4c7c4fe6185032193dc6f72c7c145a837e85f9b9cf7701b80cd3770d17d274e",
     "policies/agent.yaml": "5d74fef4d1abfdb6f39f27404d14234242f7f0ce66b1236ba5dfe358da294647",
     "policies/classical-cnn.yaml": "b993df3be2ee9f6f5f1988b8f906efe03a68e19bc0a8b90a0841637928fa9a9c",
     "policies/classical-tabular.yaml": "fc89398983a3ef3900bec565725382d71b20ca1cf3e7286a513b9f750d7e606b",
-    "policies/classical-trees.yaml": "5063fc8b34ba487ce520b1415350c1f9367e38da5efe7df544779848b877574c",
+    "policies/classical-trees.yaml": "39e68850fbc8bae5bf65584e95775ba4c766b7bfd370bc4fb6f5df37428cd16e",
     "policies/classical.yaml": "0ecdfa62f31577bdb4cbe5606f738b8477fbdccc8b2cb81e033373a7386e2821",
     "policies/llm.yaml": "d70380485a36e426533b68d7282b3e057686df9867e21368552ccf399c5ab668"
   },
@@ -32,6 +32,10 @@
     {
       "at": "2027-01-01T00:56:10+00:00",
       "reason": "Owner approved classical-trees with the 0.50 proven-robustness bar; classical-cnn, LLM and agent stay draft"
+    },
+    {
+      "at": "2027-01-01T01:37:25+00:00",
+      "reason": "Amendment A1 proposed: sharper tree check, fresh held-out seeds; classical-trees back to draft until the owner approves"
     }
   ]
 }

@@ -18,8 +18,8 @@ from .core.runner import Check, run_verification
 from .core.stats import wilson
 from .llm import checks as llm_checks
 from .llm import target as llm_target
+from .prereg import heldout_base
 
-HELDOUT_BASE = 10_000
 Spec = tuple[str, str, int, bool, str, bool]  # module, kind, seed, heldout, policy dir, rerun
 
 _TAB_KINDS = [k for k in classical_zoo.WEAK if k != "backdoor"]  # trigger is an image patch
@@ -61,7 +61,7 @@ def _one(spec: Spec) -> dict[str, Any]:
 def evaluate(module: str, n_clean: int, n_weak: int, policy_dir: str, *, heldout: bool = False,
              jobs: int = 4, progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     t0 = time.perf_counter()
-    base = HELDOUT_BASE if heldout else 0
+    base = heldout_base(module) if heldout else 0
     kinds = MODULES[module][1]
     plan = [("clean", base + i) for i in range(n_clean)]
     plan += [(k, base + 1000 * (j + 1) + i) for j, k in enumerate(kinds) for i in range(n_weak)]

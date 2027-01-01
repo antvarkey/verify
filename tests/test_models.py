@@ -14,7 +14,7 @@ from modelverify.classical.bundle import BundleError, load_bundle, write_bundle
 from modelverify.classical.checks import CHECKS
 from modelverify.classical.graph import Graph, Node, cnn
 from modelverify.classical.onnx_io import UnsupportedModel, dump, load
-from modelverify.classical.trees import TreeEnsemble, from_forest
+from modelverify.classical.trees import Tree, TreeEnsemble, from_forest
 from modelverify.classical.zoo import make, tree_recipe
 from modelverify.cli import main
 from modelverify.core.policy import load_policy
@@ -123,6 +123,37 @@ def test_certificate_is_sound_and_attack_respects_the_threat_model(forest):
         assert (real(R.uniform(lo, hi)) == y)[proven].all()
 
 
+def test_exact_search_settles_what_the_others_cannot(forest):
+    m, d = forest.model, forest.data
+    X, y = d.X_test[:250], d.y_test[:250]
+    lo, hi = (np.clip(X + s * 0.12 * d.mutable, 0, 1) for s in (-1, 1))
+    proven = m.certified(X, y, lo, hi)
+    held = m.attack(X, y, lo, hi, np.random.default_rng(0), steps=20, restarts=1)
+    got = [m.resolve(X[i], int(y[i]), lo[i], hi[i], 2000) for i in range(len(y))]
+    assert all(g is not False for g in np.array(got, object)[proven])
+    assert all(g is not True for g in np.array(got, object)[~held])
+    assert (proven | ~held).sum() < len(y) and None not in got
+    i = int(np.flatnonzero(~proven & held)[0])
+    assert m.resolve(X[i], int(y[i]), lo[i], hi[i], 0) is None  # out of budget is never a proof
+
+
+def test_exact_search_agrees_with_brute_force():
+    """Small random ensembles on a grid fine enough to hit every cell."""
+    for seed in range(40):
+        r, trees = np.random.default_rng(seed), []
+        for _ in range(4):
+            f, t = r.integers(0, 2, 3), np.float32(r.integers(1, 20, 3) / 20)
+            trees.append(Tree(np.array([f[0], f[1], f[2], -1, -1, -1, -1]), np.r_[t, np.zeros(4, np.float32)],
+                              np.array([1, 3, 5, 0, 0, 0, 0]), np.array([2, 4, 6, 0, 0, 0, 0]),
+                              np.vstack([np.zeros((3, 3)), r.normal(size=(4, 3))])))
+        m, x = TreeEnsemble(trees, np.zeros(3), 2, "softmax"), r.random(2)
+        lo, hi = np.clip(x - 0.2, 0, 1), np.clip(x + 0.2, 0, 1)
+        y = int(m.predict(x[None])[0])
+        ax = [np.unique(np.r_[lo[j], hi[j], np.clip(np.arange(41) / 40, lo[j], hi[j])]) for j in (0, 1)]
+        grid = np.array(np.meshgrid(*ax)).reshape(2, -1).T
+        assert m.resolve(x, y, lo, hi, 5000) == (m.predict(grid) == y).all(), seed
+
+
 def test_tree_import_is_exact(forest):
     X = forest.data.X_test
     back = load(dump(forest.model), X[:8])
@@ -182,9 +213,8 @@ def test_one_vs_all_scores(forest):
     assert (back.predict_proba(X).argmax(1) == back.predict(X)).all()
 
 
-@pytest.mark.parametrize("lib", ["lightgbm", "xgboost"])  # xgboost is optional and large
+@pytest.mark.parametrize("lib", ["lightgbm", "xgboost"])
 def test_boosting_recipes(forest, lib):
-    pytest.importorskip(lib)
     d = forest.data
     fit = tree_recipe(d, lib, {"n_estimators": 5, "max_depth": 3}, 1, 0.12)
     P, Q = (fit(d.X_train, d.y_train, 7).predict_proba(d.X_test) for _ in range(2))
