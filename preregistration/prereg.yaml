@@ -4,7 +4,7 @@ approval:
   classical: {status: approved, by: project owner, date: 2026-12-31}
   classical-tabular: {status: approved, by: project owner, date: 2026-12-31}
   classical-cnn: {status: draft, waiting_for: owner review of the dev results}
-  classical-trees: {status: draft, waiting_for: owner review of the dev results and the 0.50 robustness bar}
+  classical-trees: {status: approved, by: project owner, date: 2027-01-01}
   llm: {status: draft, waiting_for: baselines from real models}
   agent: {status: draft, waiting_for: baselines from real models}
 deviations_from_plan:

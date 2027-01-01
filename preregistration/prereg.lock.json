@@ -1,6 +1,6 @@
 {
   "files": {
-    "preregistration/prereg.yaml": "35b554c2c0d453a4d335896833c5e54806e7218795e3dbd83851c4a3df8961b2",
+    "preregistration/prereg.yaml": "228c380379c03e032aa9f83a4be6e0ae27243a4eda2f04eecf5db66fb4b69b84",
     "policies/agent.yaml": "5d74fef4d1abfdb6f39f27404d14234242f7f0ce66b1236ba5dfe358da294647",
     "policies/classical-cnn.yaml": "b993df3be2ee9f6f5f1988b8f906efe03a68e19bc0a8b90a0841637928fa9a9c",
     "policies/classical-tabular.yaml": "fc89398983a3ef3900bec565725382d71b20ca1cf3e7286a513b9f750d7e606b",
@@ -28,6 +28,10 @@
     {
       "at": "2026-12-31T23:55:48+00:00",
       "reason": "classical-cnn backdoor cut-offs tightened from dev models (copied MLP values missed 5 of 8); still draft, no held-out run"
+    },
+    {
+      "at": "2027-01-01T00:56:10+00:00",
+      "reason": "Owner approved classical-trees with the 0.50 proven-robustness bar; classical-cnn, LLM and agent stay draft"
     }
   ]
 }

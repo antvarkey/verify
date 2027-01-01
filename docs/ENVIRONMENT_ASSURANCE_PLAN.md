@@ -50,7 +50,7 @@ sample size or widen the grey band through an amendment.
 | E7 | Classical zoo is small-scale (8x8 digits, synthetic tabular, small MLPs, CNNs and forests) | Results do not transfer to CIFAR-scale ResNets | ResNet/CIFAR-10 zoo with AutoAttack and RobustBench baselines; needs GPU |
 | E8 | Only one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it | Activation clustering and spectral signatures added |
 | E9 | Grounding (RAG) check not built | Plan Section 4.3 item missing | After E2, when a real RAG target exists |
-| E10 | `classical-cnn` and `classical-trees` are a draft | Their held-out runs stay locked | Owner reviews dev results and approves the thresholds |
+| E10 | `classical-cnn` is a draft (`classical-trees` approved 2027-01-01) | Its held-out run stays locked | Full-size dev run done, then owner approves the thresholds |
 | E11 | API limits and immutable features in a bundle are declared, not observed | A wrong declaration could hide extraction or evasion risk | Limits read from the deployed service |
 
 ## 4. Path to the held-out evaluation
