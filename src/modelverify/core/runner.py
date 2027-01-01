@@ -148,12 +148,24 @@ def gate(policy: Policy, results: list[CheckResult]) -> tuple[dict[str, str], De
     return dims, decision, reasons
 
 
+def partial(policy: Policy, results: list[CheckResult], dims: dict[str, str], decision: Decision,
+            reasons: list[str]) -> tuple[dict[str, str], Decision, list[str]]:
+    """A run without every policy check always blocks, whatever the finished checks say."""
+    ran = {r.check_id for r in results}
+    missing = [f"{c}: not run" for c in policy.checks if c not in ran]
+    return dims, Decision.BLOCK if missing else decision, [*reasons, *missing]
+
+
 def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed: int,
                      store: EvidenceStore | None = None,
-                     allow_hosts: Iterable[str] = ()) -> Scorecard:
+                     allow_hosts: Iterable[str] = (),
+                     only: Iterable[str] | None = None) -> Scorecard:
     available = {c.id: c for c in checks}
     if unknown := set(policy.checks) - set(available):
         raise ValueError(f"policy names checks that do not exist: {sorted(unknown)}")
+    wanted = set(policy.checks if only is None else only)
+    if unknown := wanted - set(policy.checks):
+        raise ValueError(f"not in the policy: {sorted(unknown)}")
     run_id = hashlib.sha256(f"{target.name}|{seed}|{policy.sha256}".encode()).hexdigest()[:12]
     t0 = time.perf_counter()
     results: list[CheckResult] = []
@@ -162,6 +174,8 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
     tokens: dict[str, dict[str, int]] = {}
     with no_network(allow_hosts):
         for cid, cp in policy.checks.items():
+            if cid not in wanted:
+                continue
             chk = available[cid]
             s = derive_seed(seed, cid)
             before: Counter[str] = Counter(usage)
@@ -186,7 +200,7 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
             results.append(res)
             if usage:
                 tokens[cid] = dict(Counter(usage) - before)
-    dims, decision, reasons = gate(policy, results)
+    dims, decision, reasons = partial(policy, results, *gate(policy, results))
     card = Scorecard(target.name, policy.module, policy.sha256, seed, results, dims, decision,
                      reasons, environment_fingerprint())
     if usage:

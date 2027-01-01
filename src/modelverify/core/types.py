@@ -47,6 +47,11 @@ class Measurement:
             "extra": self.extra,
         }
 
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> Measurement:
+        v, lo, hi = (math.nan if x is None else float(x) for x in (d["value"], *d["ci95"]))
+        return Measurement(d["name"], v, lo, hi, d["k"], d["n"], d["extra"])
+
 
 def _r(x: float) -> float | None:
     return None if math.isnan(x) else round(float(x), 6)
@@ -84,3 +89,11 @@ class CheckResult:
             d["duration_s"] = round(self.duration_s, 3)
             d["evidence_id"] = self.evidence_id
         return d
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> CheckResult:
+        return CheckResult(
+            d["check_id"], d["dimension"], Verdict(d["verdict"]),
+            [Measurement.from_dict(m) for m in d["measurements"]], d["threshold"], d["direction"],
+            d["tags"], d["seed"], d["notes"], d["error"], d.get("duration_s", 0.0),
+            d.get("evidence_id"))

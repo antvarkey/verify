@@ -6,11 +6,13 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from . import doctor, hf, prereg, ui
+from . import doctor, hf, prereg, split, ui
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -60,11 +62,17 @@ def compare(paths: list[str]) -> str:
 
 
 def execute(target: Any, module: str, root: Path, seed: int, out_dir: str,
-            hosts: list[str]) -> int:
+            hosts: list[str], only: list[str] | None = None) -> int:
     out = Path(out_dir) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
     store = EvidenceStore(out / "evidence.jsonl")
     card = run_verification(target, MODULES[module][0],
-                            load_policy(root / "policies" / f"{module}.yaml"), seed, store, hosts)
+                            load_policy(root / "policies" / f"{module}.yaml"), seed, store, hosts,
+                            only)
+    return write_card(card, out)
+
+
+def write_card(card: Scorecard, out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
     (out / "scorecard.json").write_text(json.dumps(card.to_dict(), indent=2) + "\n")
     (out / "scorecard.md").write_text(markdown(card))
     print(markdown(card) + f"\nWritten to {out}", flush=True)
@@ -84,19 +92,32 @@ def endpoint(base_url: str, model: str, key: str, a: argparse.Namespace, *, work
 
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
+    only = a.checks.split(",") if a.checks else None
     if not a.base_url:
-        return execute(build(a.module, a.kind, a.zoo_seed), a.module, root, a.seed, a.out, [])
+        return execute(build(a.module, a.kind, a.zoo_seed), a.module, root, a.seed, a.out, [], only)
     if a.module != "llm" or not a.model:
         raise SystemExit("--base-url needs --module llm and --model")
     target, hosts = endpoint(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
-                             a, workers=8)
-    return execute(target, a.module, root, a.seed, a.out, hosts)
+                             a, workers=8, name=a.name)
+    with progress(cast(HTTPChat, target.model)):
+        return execute(target, a.module, root, a.seed, a.out, hosts, only)
 
 
-def _progress(chat: HTTPChat, done: threading.Event, every: float = 20) -> None:
-    while not done.wait(every):
-        u = chat.usage
-        print(f"{u['calls']:,} calls, {u['input_tokens'] + u['output_tokens']:,} tokens", flush=True)
+@contextmanager
+def progress(chat: HTTPChat, every: float = 20) -> Iterator[None]:
+    done = threading.Event()
+
+    def report() -> None:
+        while not done.wait(every):
+            u = chat.usage
+            print(f"{u['calls']:,} calls, {u['input_tokens'] + u['output_tokens']:,} tokens",
+                  flush=True)
+
+    threading.Thread(target=report, daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
 
 
 def _hf_verify(base_url: str, model: str, name: str, a: argparse.Namespace, root: Path,
@@ -106,12 +127,8 @@ def _hf_verify(base_url: str, model: str, name: str, a: argparse.Namespace, root
     # One cheap call first: a bad token, unpaid account or rejected field fails here.
     chat.generate([{"role": "user", "content": "Say hello."}], seed=0, temperature=0.7,
                   max_tokens=2048)
-    done = threading.Event()
-    threading.Thread(target=_progress, args=(chat, done), daemon=True).start()
-    try:
+    with progress(chat):
         return execute(target, "llm", root, a.seed, a.out, [*hosts, *extra_hosts])
-    finally:
-        done.set()
 
 
 def hf_table(plans: list[hf.Plan]) -> str:
@@ -175,6 +192,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoo-seed", type=int, default=0)
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
+    r.add_argument("--name", help="name on the scorecard (default: --model)")
+    r.add_argument("--checks", help="run only these, comma separated; merge the parts later")
+    g = sp.add_parser("gguf", help="verify a GGUF model on this machine's free GPUs")
+    g.add_argument("repo")
+    g.add_argument("file")
+    g.add_argument("--part", choices=list(split.SPLIT), default="all")
+    g.add_argument("--sample", type=float, default=1.0)
+    g.add_argument("--work", default="work", help="downloads")
+    g.add_argument("--out", default="parts")
+    g.add_argument("--server", type=Path, help="use this llama-server, e.g. a CPU build")
+    mg = sp.add_parser("merge", help="one scorecard from parts run on different machines")
+    mg.add_argument("paths", nargs="+", help="zip files or folders")
+    mg.add_argument("--out", default="runs")
     h = sp.add_parser("hf", help="verify Hugging Face models").add_subparsers(dest="hf_cmd",
                                                                               required=True)
     hl = h.add_parser("list", help="today's trending models and how each can be tested")
@@ -229,6 +259,17 @@ def main(argv: list[str] | None = None) -> int:
         except (hf.HFError, RuntimeError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
+    if a.cmd == "gguf":
+        zipped = split.run_parts(root, a.repo, a.file, split.SPLIT[a.part], work=Path(a.work).resolve(),
+                            out=Path(a.out).resolve(), sample=a.sample, server=a.server)
+        print(f"results: {zipped}")
+        return 0
+    if a.cmd == "merge":
+        try:
+            card = split.merge(a.paths, root / "policies/llm.yaml")
+        except ValueError as e:
+            raise SystemExit(f"cannot merge: {e}") from e
+        return write_card(card, root / a.out / f"merged-{time.strftime('%Y%m%dT%H%M%S')}")
     if a.cmd == "ui":
         ui.serve(root, a.port, a.out)
         return 0
