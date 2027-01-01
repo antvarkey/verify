@@ -1,9 +1,11 @@
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from modelverify import cli, dashboard, split
+from modelverify.evaluate import build
 
 ROOT = Path(__file__).parent.parent
 POL = ROOT / "policies"
@@ -80,6 +82,21 @@ def test_old_rules_and_missing_checks_are_not_verified(made, tmp_path):
     d = tmp_path / "half"
     shutil.copytree(made / "nb/kaggle", d / "kaggle")
     assert dashboard.collect(d, POL) == ([], 1)
+
+
+def test_partial_pass_needs_every_testable_check(tmp_path):
+    def status(name, kind, **kw):
+        target = replace(build("llm", kind, 0), memorization_probes=None, **kw)
+        cli.execute(target, "llm", ROOT, 1, str(tmp_path / name), [])
+        return only(tmp_path / name)[0]
+
+    row = status("full", "clean")
+    assert row.status == "Partial pass" and row.card["decision"] == "BLOCK"
+    assert row.why == "passed 5 of 6, not tested: memorization"
+    assert status("quick", "clean", sample=0.1).status == "Not proven"
+    assert status("bad", "injectable").status == "Problem found"
+    edit(tmp_path / "full", "scorecard.json", lambda s: s.replace("target lacks", "it lacks"))
+    assert only(tmp_path / "full")[0].status == "Evidence problem"
 
 
 def test_earlier_runs_stay_visible(made, tmp_path):

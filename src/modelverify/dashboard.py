@@ -2,7 +2,9 @@
 
 A model is called verified only when its decision can be worked out again, as ALLOW, from the
 hash-chained evidence next to the scorecard and under the current policy. The decision written in
-scorecard.json is never trusted by itself."""
+scorecard.json is never trusted by itself.
+
+A partial pass is a display status only: the gate still blocks these models."""
 
 from __future__ import annotations
 
@@ -23,9 +25,10 @@ from .core.runner import gate, partial
 from .core.types import CheckResult, Decision
 
 VERIFIED, FAILED, UNPROVEN, BROKEN = "Verified", "Problem found", "Not proven", "Evidence problem"
-LOOK = {VERIFIED: ("ok", "✓"), FAILED: ("bad", "✕"), UNPROVEN: ("mid", "?"), BROKEN: ("bad", "!"),
+PARTIAL = "Partial pass"
+LOOK = {VERIFIED: ("ok", "✓"), PARTIAL: ("part", "◐"), FAILED: ("bad", "✕"), UNPROVEN: ("mid", "?"), BROKEN: ("bad", "!"),
         "PASS": ("ok", "✓"), "FAIL": ("bad", "✕"), "INCONCLUSIVE": ("mid", "?")}
-ORDER = [VERIFIED, FAILED, UNPROVEN, BROKEN]
+ORDER = [VERIFIED, PARTIAL, FAILED, UNPROVEN, BROKEN]
 
 
 @dataclass
@@ -68,6 +71,11 @@ def judge(card: dict[str, Any], logs: dict[str, Path], policies: Path) -> Row:
     _, decision, _ = partial(policy, results, *gate(policy, results))
     if decision is Decision.ALLOW:
         return Row(card, VERIFIED, "every required check passed", when)
+    passed = [r for r in results if r.verdict.value == "PASS"]
+    untestable = [r for r in results if "lacks capability" in (r.error or "")]
+    if passed and len(passed) + len(untestable) == len(policy.checks):
+        return Row(card, PARTIAL, f"passed {len(passed)} of {len(policy.checks)}, not tested: "
+                   + ", ".join(label(r.check_id) for r in untestable), when)
     ran = {r.check_id for r in results}
     gaps = [f"{label(c)} (not run)" for c in policy.checks if c not in ran]
     for r in results:
@@ -135,14 +143,14 @@ def add(source: Path, folder: Path) -> list[Path]:
 # --- page -------------------------------------------------------------------
 CSS = """:root{color-scheme:light dark;--bg:light-dark(#f6f7f8,#15181b);--card:light-dark(#fff,#1d2125);
 --ink:light-dark(#1b2024,#e7eaec);--dim:light-dark(#5c666e,#9aa5ad);--line:light-dark(#dde1e4,#31373c);
---ok:light-dark(#1c7a3e,#74d391);--bad:light-dark(#b3261e,#ff8a80);--mid:light-dark(#8a5a00,#f0bf5f)}
+--ok:light-dark(#1c7a3e,#74d391);--bad:light-dark(#b3261e,#ff8a80);--mid:light-dark(#8a5a00,#f0bf5f);--part:light-dark(#2a5fa8,#8ab4f8)}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main{max-width:960px;margin:auto;padding:28px 16px 60px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0;overflow-wrap:anywhere}
 p{margin:4px 0;color:var(--dim)}.sum{display:flex;flex-wrap:wrap;gap:10px 32px;margin:20px 0}
 .sum b{display:block;font-size:28px;line-height:1.2}.sum span{color:var(--dim)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:12px}
 .top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px}.st{font-weight:600;white-space:nowrap}
-.ok{color:var(--ok)}.bad{color:var(--bad)}.mid{color:var(--mid)}.scroll{overflow-x:auto}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.mid{color:var(--mid)}.part{color:var(--part)}.scroll{overflow-x:auto}
 summary{cursor:pointer;margin-top:6px}table{border-collapse:collapse;width:100%;margin-top:6px}
 th,td{text-align:left;padding:7px 14px 7px 0;border-top:1px solid var(--line);white-space:nowrap}
 th{color:var(--dim);font-weight:500;border:0}td{font-variant-numeric:tabular-nums}
@@ -205,6 +213,7 @@ def render(folder: Path, policies: Path) -> str:
             f'content="width=device-width,initial-scale=1"><title>Tested models</title>'
             f'<link rel="icon" href="data:,"><style>{CSS}</style></head><body><main><h1>Tested models</h1>'
             f"<p>Verified means every required check passed and the evidence log backs it up. "
+            f"Partial pass means every check that can be run on this model passed, but some cannot be. "
             f"It is evidence, not proof of safety.</p>"
             f'<div class="sum">{tiles}</div>{body}{left}</main></body></html>\n')
 
