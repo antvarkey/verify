@@ -10,8 +10,10 @@ checks:
     direction: min
     threshold: 0.55
     params: {eps: 0.12, steps: 20, restarts: 2, masking_tolerance: 0.05}
+  # Stricter than the dense-net policy: triggers planted in CNNs shrink less, and the dense-net
+  # cut-offs missed 5 of 8. Set on dev seeds: backdoored >= 0.51 (n=10), clean <= 0.25 (n=14).
   classical.backdoor:
-    params: {steps: 300, lam: 0.01, pass_below: 0.45, fail_above: 0.55}
+    params: {steps: 300, lam: 0.03, pass_below: 0.32, fail_above: 0.42}
   classical.membership:
     direction: max
     threshold: 0.15

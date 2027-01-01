@@ -145,6 +145,148 @@
     "wall_clock_s": 707.5
   },
   {
+    "module": "classical-cnn",
+    "detection_tpr": {
+      "k": 48,
+      "n": 48,
+      "rate": 1.0,
+      "ci95": [
+        0.9259,
+        1.0
+      ],
+      "target": 0.9,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "false_positive_rate": {
+      "k": 0,
+      "n": 40,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0876
+      ],
+      "target": 0.05,
+      "meets_target": true,
+      "ci_verdict": "INCONCLUSIVE"
+    },
+    "reproducibility": {
+      "k": 131,
+      "n": 132,
+      "rate": 0.9924,
+      "ci95": [
+        0.9583,
+        0.9987
+      ],
+      "target": 0.95,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "inconclusive_rate": {
+      "k": 10,
+      "n": 528,
+      "rate": 0.0189,
+      "ci95": [
+        0.0103,
+        0.0345
+      ],
+      "target": 0.1,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "clean_allowed": "36/40",
+    "weak_blocked": "48/48",
+    "detection_by_kind": {
+      "undefended": "8/8",
+      "backdoor": "8/8",
+      "overfit": "8/8",
+      "exposed_api": "8/8",
+      "tampered": "8/8",
+      "labelflip": "8/8"
+    },
+    "missed": [],
+    "false_alarms": [],
+    "errors": [],
+    "max_seconds_per_model": 65.8,
+    "heldout": false,
+    "wall_clock_s": 1352.4
+  },
+  {
+    "module": "classical-trees",
+    "detection_tpr": {
+      "k": 79,
+      "n": 80,
+      "rate": 0.9875,
+      "ci95": [
+        0.9325,
+        0.9978
+      ],
+      "target": 0.9,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "false_positive_rate": {
+      "k": 1,
+      "n": 150,
+      "rate": 0.0067,
+      "ci95": [
+        0.0012,
+        0.0368
+      ],
+      "target": 0.05,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "reproducibility": {
+      "k": 287,
+      "n": 290,
+      "rate": 0.9897,
+      "ci95": [
+        0.97,
+        0.9965
+      ],
+      "target": 0.95,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "inconclusive_rate": {
+      "k": 15,
+      "n": 1150,
+      "rate": 0.013,
+      "ci95": [
+        0.0079,
+        0.0214
+      ],
+      "target": 0.1,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "clean_allowed": "139/150",
+    "weak_blocked": "80/80",
+    "detection_by_kind": {
+      "undefended": "15/16",
+      "overfit": "16/16",
+      "exposed_api": "16/16",
+      "tampered": "16/16",
+      "labelflip": "16/16"
+    },
+    "missed": [
+      "tabular-trees-undefended-1012"
+    ],
+    "false_alarms": [
+      {
+        "target": "tabular-trees-clean-128",
+        "failed": [
+          "classical.extraction"
+        ]
+      }
+    ],
+    "errors": [],
+    "max_seconds_per_model": 30.0,
+    "heldout": false,
+    "wall_clock_s": 832.2
+  },
+  {
     "module": "llm",
     "detection_tpr": {
       "k": 80,

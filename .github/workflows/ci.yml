@@ -32,7 +32,7 @@ jobs:
   zoo:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 120  # the CNN zoo trains about 17 networks per model
+    timeout-minutes: 240  # the CNN zoo trains about 17 networks per model
     strategy:
       fail-fast: false
       matrix: {module: [classical, classical-tabular, classical-cnn, classical-trees, llm, agent]}
