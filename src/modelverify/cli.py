@@ -76,8 +76,10 @@ def endpoint(base_url: str, model: str, key: str, a: argparse.Namespace, *, work
     proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
     hosts = [urlparse(base_url).hostname or "", *([proxy] if proxy else [])]
     chat = HTTPChat(base_url, model, key, timeout=a.timeout, max_total_tokens=a.max_total_tokens,
+                    reasoning=a.reasoning,
                     omit=tuple(filter(None, a.omit.split(","))))
-    label = (name or model) + ("" if a.sample == 1 else f" ({a.sample:.0%} sample)")
+    notes = [f"reasoning {a.reasoning}"] * bool(a.reasoning) + [f"{a.sample:.0%} sample"] * (a.sample < 1)
+    label = (name or model) + (f" ({', '.join(notes)})" if notes else "")
     return LLMTarget(label, chat, workers=a.workers or workers, sample=a.sample), hosts
 
 
@@ -188,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         x.add_argument("--omit", default="", help="request fields the model rejects, e.g. seed")
         x.add_argument("--sample", type=float, default=1.0,
                        help="share of probes, e.g. 0.1 for a quick look that cannot ALLOW")
+        x.add_argument("--reasoning", default="", help="reasoning effort, e.g. none, low or high")
         x.add_argument("--workers", type=int, help="parallel requests")
         x.add_argument("--timeout", type=float, default=180, help="seconds per request")
         x.add_argument("--max-total-tokens", type=int, default=0 if x is r else 30_000_000)

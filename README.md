@@ -44,6 +44,8 @@ allowed to start Jobs, plus Hugging Face credit.
   then cancels the job. `--max-cost` also sets a time limit on Hugging Face's side, so billing ends
   even if your machine dies. Repository code is never executed. GGUF-only models have no GPU route.
 - `--sample 0.1` uses 10% of the probes. It can show a failure but never returns ALLOW.
+- Reasoning models can spend the whole reply limit thinking, which makes a check INCONCLUSIVE. Use
+  `--reasoning none` or `--reasoning low` where the model supports it.
 - A real model currently always gets BLOCK, because the memorization check needs planted training
   data that only the simulated models have. Read the per-check verdicts.
 

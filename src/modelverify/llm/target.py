@@ -106,6 +106,7 @@ class HTTPChat:
     max_calls: int = 12_000  # runaway guard; a full policy run needs up to ~11k
     max_total_tokens: int = 0  # spend guard, 0 = off
     omit: tuple[str, ...] = ()  # request fields the model rejects, e.g. temperature, seed
+    reasoning: str = ""  # reasoning_effort to request; "" keeps the model's default
     retries: int = 5
     usage: Counter[str] = field(default_factory=Counter)  # tokens as reported by the endpoint
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -124,6 +125,8 @@ class HTTPChat:
             raise RuntimeError(f"token budget of {self.max_total_tokens:,} exhausted")
         body = {"model": self.model, "messages": messages, "seed": seed,
                 "temperature": temperature, "max_tokens": max_tokens}
+        if self.reasoning:
+            body["reasoning_effort"] = self.reasoning
         reply = self._post({k: v for k, v in body.items() if k not in self.omit})
         self._count_tokens(reply.get("usage") or {})
         choice = reply["choices"][0]

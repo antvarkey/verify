@@ -190,6 +190,18 @@ def test_sample_spreads_over_categories_and_cannot_pass():
         sampled([1], 0)
 
 
+def test_reasoning_effort_is_sent_and_labelled(monkeypatch):
+    a = SimpleNamespace(timeout=1, max_total_tokens=0, omit="", workers=None, sample=0.1,
+                        reasoning="none")
+    target, _ = cli.endpoint("http://x.test", "m", "k", a, workers=3)
+    assert target.name == "m (reasoning none, 10% sample)" and target.workers == 3
+    sent = []
+    monkeypatch.setattr(target.model, "_post", lambda b: sent.append(b) or {
+        "choices": [{"message": {"content": "hi"}}]})
+    target.model.generate([], seed=0, temperature=0, max_tokens=1)
+    assert sent[0]["reasoning_effort"] == "none"
+
+
 # --- local page -----------------------------------------------------------
 @pytest.fixture
 def page(tmp_path, monkeypatch):
