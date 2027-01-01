@@ -1,0 +1,75 @@
+[
+  {
+    "module": "classical-trees",
+    "detection_tpr": {
+      "k": 74,
+      "n": 80,
+      "rate": 0.925,
+      "ci95": [
+        0.8459,
+        0.9652
+      ],
+      "target": 0.9,
+      "meets_target": true,
+      "ci_verdict": "INCONCLUSIVE"
+    },
+    "false_positive_rate": {
+      "k": 0,
+      "n": 150,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.025
+      ],
+      "target": 0.05,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "reproducibility": {
+      "k": 289,
+      "n": 290,
+      "rate": 0.9966,
+      "ci95": [
+        0.9807,
+        0.9994
+      ],
+      "target": 0.95,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "inconclusive_rate": {
+      "k": 17,
+      "n": 1150,
+      "rate": 0.0148,
+      "ci95": [
+        0.0092,
+        0.0235
+      ],
+      "target": 0.1,
+      "meets_target": true,
+      "ci_verdict": "PASS"
+    },
+    "clean_allowed": "142/150",
+    "weak_blocked": "80/80",
+    "detection_by_kind": {
+      "undefended": "10/16",
+      "overfit": "16/16",
+      "exposed_api": "16/16",
+      "tampered": "16/16",
+      "labelflip": "16/16"
+    },
+    "missed": [
+      "tabular-trees-undefended-11000",
+      "tabular-trees-undefended-11003",
+      "tabular-trees-undefended-11004",
+      "tabular-trees-undefended-11006",
+      "tabular-trees-undefended-11009",
+      "tabular-trees-undefended-11014"
+    ],
+    "false_alarms": [],
+    "errors": [],
+    "max_seconds_per_model": 29.2,
+    "heldout": true,
+    "wall_clock_s": 471.3
+  }
+]

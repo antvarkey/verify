@@ -52,6 +52,7 @@ sample size or widen the grey band through an amendment.
 | E9 | Grounding (RAG) check not built | Plan Section 4.3 item missing | After E2, when a real RAG target exists |
 | E10 | `classical-cnn` is a draft (`classical-trees` approved 2027-01-01) | Its held-out run stays locked | Full-size dev run done, then owner approves the thresholds |
 | E11 | API limits and immutable features in a bundle are declared, not observed | A wrong declaration could hide extraction or evasion risk | Limits read from the deployed service |
+| E12 | Trees missed the held-out detection target (74/80, all misses inconclusive on robustness) | Undefended forests near the 0.50 bar are blocked but not proven weak | Sharper tree check, then a new held-out seed range by amendment |
 
 ## 4. Path to the held-out evaluation
 
