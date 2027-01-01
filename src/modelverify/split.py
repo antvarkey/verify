@@ -20,7 +20,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from . import hf
+from . import hf, kaggle
 from .core.evidence import verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, derive_seed, gate, partial
@@ -265,3 +265,39 @@ def run_parts(root: Path, repo: str, file: str, checks: list[str], *, work: Path
     return Path(shutil.make_archive(str(out), "zip", out))
 
 
+
+
+def run_free(root: Path, repo: str, file: str, *, ref: str, work: Path, out: Path,
+             sample: float) -> Scorecard:
+    """Both halves from one machine: Kaggle does its half while this GPU does the other.
+    Whatever Kaggle does not deliver is run here, so a lost half costs time, not the result."""
+    if not gpus():
+        raise RuntimeError("no GPU here. In Colab: Runtime > Change runtime type > T4 GPU.")
+    work.mkdir(parents=True, exist_ok=True)
+    parts = {h: out / h for h in ("kaggle", "colab")}
+    note, job = work / "kaggle-job.json", ""
+    want = [repo, file, sample, ref]
+    if note.exists() and (old := json.loads(note.read_text()))["want"] == want:
+        job = old["job"]
+        say(f"rejoining Kaggle run {job}")
+    elif kaggle.connected():
+        try:
+            job = kaggle.start(repo, file, sample, ref, work)
+            note.write_text(json.dumps({"want": want, "job": job}))
+            say(f"Kaggle half started: https://www.kaggle.com/code/{job.rsplit('/', 1)[0]}")
+        except kaggle.KaggleError as e:
+            say(f"Kaggle did not start, so everything runs here: {e}")
+    else:
+        say("Kaggle is not connected, so everything runs here")
+    run_parts(root, repo, file, SPLIT["colab"], work=work, out=parts["colab"], sample=sample)
+    if job:
+        say("this half is done, waiting for Kaggle")
+        try:
+            kaggle.wait(job, say)
+            kaggle.fetch(job, parts["kaggle"], work)
+        except (kaggle.KaggleError, zipfile.BadZipFile) as e:
+            say(f"no Kaggle results, running its checks here: {e}")
+            note.unlink(missing_ok=True)
+    # Skips every check Kaggle finished.
+    run_parts(root, repo, file, SPLIT["kaggle"], work=work, out=parts["kaggle"], sample=sample)
+    return merge([str(p) for p in parts.values()], root / "policies/llm.yaml")

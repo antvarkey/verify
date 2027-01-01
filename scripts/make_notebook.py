@@ -4,49 +4,39 @@ import json
 import sys
 from pathlib import Path
 
+from modelverify.kaggle import SETUP
+
 REF = sys.argv[1]
 MD, CODE = "markdown", "code"
 CELLS = [
     (MD, """# Verify a model on free GPUs
-Open this notebook in **Kaggle and Colab at the same time**. Each one does its own half of the checks.
+Choose **Runtime > Run all**. This tab runs half of the checks, starts the other half on Kaggle, waits, and merges both into one scorecard.
 
-1. Turn on the GPU. **Kaggle:** Settings > Accelerator > GPU T4 x2, and Internet on. **Colab:** Runtime > Change runtime type > T4 GPU.
-2. Keep the settings below **the same in both**, then run all cells.
-3. Download the Kaggle zip from its Output tab, and use the last cell in Colab to merge.
+**Once only, to connect Kaggle:**
+1. On [Kaggle settings](https://www.kaggle.com/settings/api), verify your phone number, then create an API token and copy it.
+2. Here, click the **key icon** on the left, add a secret named `KAGGLE_API_TOKEN`, paste the token, and turn on notebook access.
 
-If a session stops, run it again. Finished checks are kept while the machine is still there."""),
-    (CODE, """import os
-
-MODEL = "google/gemma-4-12B-it-qat-q4_0-gguf"  #@param {type:"string"}
+Without this, everything still runs here, only slower. Keep this tab open. If it stops, choose Run all again."""),
+    (CODE, """MODEL = "google/gemma-4-12B-it-qat-q4_0-gguf"  #@param {type:"string"}
 FILE = "gemma-4-12b-it-qat-q4_0.gguf"  #@param {type:"string"}
 SAMPLE = 0.1  #@param {type:"number"}
 # 0.1 is a quick look that cannot ALLOW a model. Use 1.0 for the full run.
 
-PART = "kaggle" if os.path.exists("/kaggle") else "colab"
-# PART = "all"  # uncomment to do everything on this one machine
-HOME = "/kaggle/working" if os.path.exists("/kaggle") else "/content"
-print("This machine runs the", PART, "part")"""),
-    (CODE, f"""%%bash
-set -e
-mkdir -p /tmp/mv && cd /tmp/mv
-curl -fsSL https://github.com/antvarkey/verify/archive/{REF}.tar.gz | tar xz --strip-components=1
-pip install -q uv
-uv venv -q --allow-existing --python 3.13 .venv
-uv pip install -q --python .venv/bin/python --require-hashes -r requirements.lock
-uv pip install -q --python .venv/bin/python --no-deps .
-echo ready"""),
-    (CODE, """!cd /tmp/mv && OMP_NUM_THREADS=1 .venv/bin/modelverify gguf "{MODEL}" "{FILE}" --part {PART} --sample {SAMPLE} --work /tmp/mv/work --out {HOME}/{PART}"""),
-    (CODE, """# Save this half. On Kaggle it is already in the Output tab as kaggle.zip.
-if PART != "kaggle" and not os.path.exists("/kaggle"):
-    from google.colab import files
-    files.download(f"{HOME}/{PART}.zip")"""),
-    (MD, "## Merge\nRun this in Colab once Kaggle has finished. It asks for `kaggle.zip`."),
-    (CODE, """if not os.path.exists("/kaggle"):
-    from pathlib import Path
+import os
 
-    from google.colab import files
-    Path("/content/kaggle.zip").write_bytes(next(iter(files.upload().values())))
-    !cd /tmp/mv && .venv/bin/modelverify merge /content/colab.zip /content/kaggle.zip --out /content/merged"""),
+from google.colab import userdata
+for name in ("KAGGLE_API_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY"):
+    try:
+        os.environ[name] = userdata.get(name).strip()
+    except (userdata.SecretNotFoundError, userdata.NotebookAccessError):
+        os.environ.pop(name, None)"""),
+    (CODE, "%%bash\n" + SETUP.format(ref=REF)),
+    (CODE, f"""!cd /tmp/mv && OMP_NUM_THREADS=1 .venv/bin/modelverify free "{{MODEL}}" "{{FILE}}" --sample {{SAMPLE}} --ref {REF} --work /tmp/mv/work --out /content/results"""),
+    (CODE, """import shutil
+
+from google.colab import files
+if os.path.exists("/content/results/merged/scorecard.md"):
+    files.download(shutil.make_archive("/content/modelverify-results", "zip", "/content/results"))"""),
 ]
 cells = []
 for i, (kind, text) in enumerate(CELLS):

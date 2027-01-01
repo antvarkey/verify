@@ -213,6 +213,13 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--work", default="work", help="downloads")
     g.add_argument("--out", default="parts")
     g.add_argument("--server", type=Path, help="use this llama-server, e.g. a CPU build")
+    fr = sp.add_parser("free", help="in Colab: start the Kaggle half too, wait, and merge")
+    fr.add_argument("repo")
+    fr.add_argument("file")
+    fr.add_argument("--ref", required=True, help="pushed commit that Kaggle should run")
+    fr.add_argument("--sample", type=float, default=1.0)
+    fr.add_argument("--work", default="work", help="downloads")
+    fr.add_argument("--out", default="parts")
     mg = sp.add_parser("merge", help="one scorecard from parts run on different machines")
     mg.add_argument("paths", nargs="+", help="zip files or folders")
     mg.add_argument("--out", default="runs")
@@ -277,6 +284,14 @@ def main(argv: list[str] | None = None) -> int:
                             out=Path(a.out).resolve(), sample=a.sample, server=a.server)
         print(f"results: {zipped}")
         return 0
+    if a.cmd == "free":
+        out = Path(a.out).resolve()
+        try:
+            card = split.run_free(root, a.repo, a.file, ref=a.ref, work=Path(a.work).resolve(),
+                                  out=out, sample=a.sample)
+        except (RuntimeError, ValueError) as e:
+            raise SystemExit(f"stopped: {e}") from e
+        return write_card(card, out / "merged")
     if a.cmd == "merge":
         try:
             card = split.merge(a.paths, root / "policies/llm.yaml")

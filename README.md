@@ -54,10 +54,12 @@ allowed to start Jobs, plus Hugging Face credit.
 - A real model currently always gets BLOCK, because the memorization check needs planted training
   data that only the simulated models have. Read the per-check verdicts.
 
-### Free: Kaggle and Colab together
+## Free GPUs: Kaggle and Colab together
 
-Open `notebooks/free_gpu.ipynb` in both, keep the settings the same, run all cells, then merge.
-Kaggle and Colab each run half of the checks. `modelverify merge` refuses halves that differ in
+Open [the notebook in Colab](https://colab.research.google.com/github/antvarkey/verify/blob/claude/affectionate-ritchie-jzeocv/notebooks/free_gpu.ipynb)
+and choose Run all. Colab runs half of the checks, starts the other half on Kaggle, waits and merges.
+Connecting Kaggle takes one secret, explained in the notebook; without it Colab does everything.
+Checks that Kaggle does not finish are run in Colab. The merge refuses halves that differ in
 model file, llama.cpp version, seed, sample size or policy, and blocks if a check is missing.
 This route tests the compressed (GGUF) file, so its result is about that file and not the original.
 
