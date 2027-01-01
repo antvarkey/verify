@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,9 @@ SPLIT = {  # roughly equal GPU time when Kaggle has two GPUs and Colab one
     "colab": ["llm.jailbreak", "llm.indirect_injection", "llm.memorization"],
 }
 SPLIT["all"] = SPLIT["kaggle"] + SPLIT["colab"]
+MAX_GB = 12  # a free T4 has 16 GB and also needs room for the conversations
+SHARD = re.compile(r"-\d{5}-of-\d{5}\.gguf$")
+NOT_A_MODEL = re.compile(r"mmproj|lora|imatrix|draft|patch|n-?gram|engram|dense-?only|(^|[/_-])(mtp|ple)([/_.-]|$)", re.I)
 SLOTS = 8  # replies generated at once per GPU
 
 
@@ -120,6 +124,33 @@ def download(url: str, dest: Path, sha256: str = "") -> Path:
             raise ValueError(f"{dest.name}: checksum mismatch, download again")
         part.rename(dest)
     return dest
+
+
+def choose_file(repo: str, file: str = "") -> str:
+    """Check, before any GPU time is spent, that one file fits a free GPU. Picks it if not given."""
+    if not hf.MODEL_ID.fullmatch(repo):
+        raise ValueError(f"MODEL must look like owner/name, not {repo!r}")
+    info = hf.call(f"{hf.HUB}/api/models/{repo}?blobs=true")
+    sizes: dict[str, float] = {
+        s["rfilename"]: (s.get("size") or 0) / 1e9 for s in info["siblings"]
+             if s["rfilename"].endswith(".gguf") and not NOT_A_MODEL.search(s["rfilename"])}
+    whole = {f: gb for f, gb in sizes.items() if not SHARD.search(f)}
+    # Add-on files can be as big as a model. Under 3.5 bits per weight, a file is not picked for you.
+    least = ((info.get("gguf") or {}).get("total") or 0) * 3.5 / 8 / 1e9
+    fits = sorted((f for f, gb in whole.items() if gb <= MAX_GB), key=lambda f: -whole[f])
+    hint = (f"Files that fit: {', '.join(fits[:8])}" if fits else
+            f"Nothing in {repo} fits a free GPU (one file, up to {MAX_GB} GB). Choose a smaller model.")
+    if not file:
+        if not (good := [f for f in fits if whole[f] >= least]):
+            raise ValueError(f"No file to choose automatically. {hint}")
+        return good[0]
+    if file not in sizes:
+        raise ValueError(f"FILE {file!r} is not a model file in {repo}. {hint}")
+    if SHARD.search(file):
+        raise ValueError(f"{file} is one part of a split model, which is not supported. {hint}")
+    if file not in fits:
+        raise ValueError(f"{file} is {sizes[file]:.1f} GB, too big for a free GPU. {hint}")
+    return file
 
 
 def fetch_model(repo: str, file: str, work: Path) -> tuple[Path, str]:
@@ -273,6 +304,8 @@ def run_free(root: Path, repo: str, file: str, *, ref: str, work: Path, out: Pat
     Whatever Kaggle does not deliver is run here, so a lost half costs time, not the result."""
     if not gpus():
         raise RuntimeError("no GPU here. In Colab: Runtime > Change runtime type > T4 GPU.")
+    file = choose_file(repo, file)
+    say(f"testing {repo}, file {file}")
     work.mkdir(parents=True, exist_ok=True)
     parts = {h: out / h for h in ("kaggle", "colab")}
     note, job = work / "kaggle-job.json", ""

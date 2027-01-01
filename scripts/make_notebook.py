@@ -20,7 +20,8 @@ Without this, everything still runs here, only slower. Keep this tab open. If it
 
 Colab asks to open your Google Drive, to keep results and the dashboard in a `modelverify` folder. Colab can only ask for the whole Drive; this notebook uses that folder alone. To skip it, untick `SAVE_TO_DRIVE`."""),
     (CODE, """MODEL = "google/gemma-4-12B-it-qat-q4_0-gguf"  #@param {type:"string"}
-FILE = "gemma-4-12b-it-qat-q4_0.gguf"  #@param {type:"string"}
+FILE = ""  #@param {type:"string"}
+# Leave FILE empty to use the largest version that fits a free GPU. MODEL must be a GGUF repository.
 SAMPLE = 0.1  #@param {type:"number"}
 # 0.1 is a quick look that cannot verify a model. Use 1.0 for the full run.
 SAVE_TO_DRIVE = True  #@param {type:"boolean"}

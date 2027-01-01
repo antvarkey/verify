@@ -41,6 +41,7 @@ def free(tmp_path, monkeypatch):
     monkeypatch.setenv("KAGGLE_API_TOKEN", "s3cret")
     monkeypatch.delenv("KAGGLE_USERNAME", raising=False)
     monkeypatch.setattr(split, "gpus", lambda: ["0"])
+    monkeypatch.setattr(split, "choose_file", lambda _, f: f)
     monkeypatch.setattr(kaggle.time, "sleep", lambda _: None)
     here = []
 
@@ -97,6 +98,38 @@ def test_no_gpu_stops_before_using_kaggle(free, monkeypatch):
     with pytest.raises(RuntimeError, match="T4 GPU"):
         free(fake)
     assert not fake.calls
+
+
+def test_unusable_file_stops_before_using_kaggle(free, monkeypatch):
+    def no(*_):
+        raise ValueError("too big")
+
+    monkeypatch.setattr(split, "choose_file", no)
+    fake = Fake()
+    with pytest.raises(ValueError, match="too big"):
+        free(fake)
+    assert not fake.calls
+
+
+def test_file_choice(monkeypatch):
+    def repo(total=0, **gb):
+        files = [{"rfilename": k.replace("__", "-") + ".gguf", "size": v * 1e9} for k, v in gb.items()]
+        monkeypatch.setattr(split.hf, "call", lambda _: {"siblings": files, "gguf": {"total": total}})
+
+    repo(m_q4=7, m_q6=11, m_q8=14, mmproj=1, x_LoRA=0.1, big__00001__of__00002=8)
+    assert split.choose_file("a/b") == "m_q6.gguf"
+    assert split.choose_file("a/b", "m_q4.gguf") == "m_q4.gguf"
+    for bad, why in (("a/b", "not a model file"), ("m_q8.gguf", "too big"),
+                     ("big-00001-of-00002.gguf", "split"), ("mmproj.gguf", "not a model file")):
+        with pytest.raises(ValueError, match=why) as e:
+            split.choose_file("a/b", bad)
+        assert "Files that fit: m_q6.gguf, m_q4.gguf" in str(e.value)
+    repo(total=55e9, m_only_part=11, model_engram=10)
+    with pytest.raises(ValueError, match="automatically"):
+        split.choose_file("a/b")
+    repo(big__00001__of__00002=13, x_LoRA=0.1)
+    with pytest.raises(ValueError, match="Nothing in a/b fits"):
+        split.choose_file("a/b")
 
 
 def test_script_quotes_names_and_needs_a_commit():
