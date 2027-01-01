@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from importlib import import_module
 from typing import Any
 
 import numpy as np
@@ -137,17 +138,39 @@ def cnn_recipe(data: Data, kind: str, hidden: int, eps: float) -> Callable[[Arra
 ESTIMATORS = {"random_forest": RandomForestClassifier, "extra_trees": ExtraTreesClassifier,
               "gradient_boosting": GradientBoostingClassifier,
               "hist_gradient_boosting": HistGradientBoostingClassifier}
-TREE_PARAMS = {"n_estimators", "max_depth", "min_samples_leaf", "min_samples_split", "max_features",
+SKLEARN_PARAMS = {"n_estimators", "max_depth", "min_samples_leaf", "min_samples_split", "max_features",
                "max_leaf_nodes", "learning_rate", "subsample", "bootstrap", "max_samples", "criterion",
                "max_iter", "l2_regularization"}
 
 
+_BOOST = {"n_estimators", "max_depth", "learning_rate", "subsample", "colsample_bytree",
+          "min_child_weight", "reg_alpha", "reg_lambda"}
+# Optional packages. They ignore unknown parameters silently, so each gets its own exact list.
+OPTIONAL = {
+    "xgboost": ("XGBClassifier", _BOOST | {"gamma", "max_leaves", "max_bin", "tree_method", "booster",
+                                           "base_score", "max_delta_step"}, {"verbosity": 0}),
+    "lightgbm": ("LGBMClassifier", _BOOST | {"num_leaves", "min_child_samples", "min_split_gain",
+                                             "subsample_freq", "boosting_type", "objective"},
+                 {"verbose": -1, "deterministic": True, "force_row_wise": True})}
+
+
+def _estimator(name: str) -> tuple[Any, set[str], dict[str, Any]]:
+    if name in ESTIMATORS:
+        return ESTIMATORS[name], SKLEARN_PARAMS, {}
+    if name not in OPTIONAL:
+        raise ValueError(f"estimator must be one of {sorted([*ESTIMATORS, *OPTIONAL])}")
+    cls, allowed, fixed = OPTIONAL[name]
+    try:
+        return getattr(import_module(name), cls), allowed, {"n_jobs": 1, **fixed}
+    except ImportError:
+        raise ValueError(f"this recipe needs `pip install {name}`") from None
+
+
 def tree_recipe(data: Data, estimator: str, params: dict[str, Any], copies: int, eps: float
                 ) -> Callable[[Array, Array, int], Any]:
-    """Trains plain sklearn estimators. `copies` noisy duplicates at the edge of the eps box push splits away from the data."""
-    if estimator not in ESTIMATORS:
-        raise ValueError(f"estimator must be one of {sorted(ESTIMATORS)}")
-    if extra := set(params) - TREE_PARAMS:
+    """Trains sklearn-style estimators. `copies` noisy duplicates at the edge of the eps box push splits away from the data."""
+    cls, allowed, fixed = _estimator(estimator)
+    if extra := set(params) - allowed:
         raise ValueError(f"unknown params {sorted(extra)}")
     if not 0 <= copies <= 100 or not 0 <= eps <= 1:
         raise ValueError("noise settings out of range")
@@ -156,7 +179,7 @@ def tree_recipe(data: Data, estimator: str, params: dict[str, Any], copies: int,
         r = np.random.default_rng(seed)
         parts = [X] + [np.clip(X + r.choice([-1, 0, 1], X.shape) * eps * data.mutable, data.lo, data.hi)
                        for _ in range(copies)]
-        m = ESTIMATORS[estimator](random_state=seed, **params).fit(np.vstack(parts), np.tile(y, copies + 1))
+        m = cls(random_state=seed, **params, **fixed).fit(np.vstack(parts), np.tile(y, copies + 1))
         if len(m.classes_) != data.n_cls:
             raise ValueError("every class must appear in the training data")
         return m

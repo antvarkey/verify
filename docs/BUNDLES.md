@@ -31,12 +31,32 @@ recipe:                              # neural net: how it was trained
   {epochs: 30, lr: 0.005, batch: 64, l2: 0.001, adv_eps: 0.12}
 ```
 
-For trees, the recipe names a scikit-learn estimator (`random_forest`, `extra_trees`,
-`gradient_boosting`, `hist_gradient_boosting`):
+For trees, the recipe names an estimator: `random_forest`, `extra_trees`, `gradient_boosting`,
+`hist_gradient_boosting`, `xgboost` or `lightgbm`. The last two need `pip install -e ".[boosting]"`:
 
 ```yaml
 recipe: {estimator: random_forest, params: {n_estimators: 40, max_depth: 5}, noise_copies: 10, noise_eps: 0.12}
 ```
+
+### XGBoost and LightGBM
+
+Export with `onnxmltools` (`convert_xgboost`, `convert_lightgbm`). Tested with XGBoost 3.5, LightGBM 4.7 and
+onnxmltools 1.17, for 2 and 4 classes, including DART, LightGBM random-forest mode and one-vs-all.
+
+Default settings are expected to BLOCK: about 35% of inputs could be proven robust, against the 50% bar.
+This hardened XGBoost recipe was allowed:
+
+```yaml
+recipe:
+  estimator: xgboost
+  params: {max_depth: 2, n_estimators: 30, learning_rate: 0.1, subsample: 0.5, colsample_bytree: 0.3}
+  noise_copies: 10
+  noise_eps: 0.12
+```
+
+LightGBM is harder to clear. The same settings with `subsample_freq: 1` and `noise_eps: 0.18` proved 54% on
+one data split (ALLOW) and 52% on another (INCONCLUSIVE, so BLOCK). Missing values (NaN) and categorical
+splits are refused.
 
 ## Data rules
 

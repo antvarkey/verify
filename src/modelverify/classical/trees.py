@@ -25,7 +25,7 @@ class Tree:
 
 class TreeEnsemble:
     def __init__(self, trees: list[Tree], base: Array, d_in: int, link: str) -> None:
-        if link not in {"none", "softmax"}:
+        if link not in {"none", "softmax", "logistic"}:
             raise ValueError(f"unsupported tree link {link!r}")
         self.trees, self.base, self.d_in, self.link = trees, np.asarray(base, float), d_in, link
         self.n_cls = len(self.base)
@@ -63,11 +63,17 @@ class TreeEnsemble:
             out += t.value[at]
         return np.asarray(out)
 
-    def predict_proba(self, X: Array) -> Array:
+    def scores(self, X: Array) -> Array:
+        """What an ONNX runtime returns. One-vs-all (logistic) scores do not sum to 1."""
         z = self.logits(X)
+        if self.link == "logistic":
+            return np.asarray(1 / (1 + np.exp(-np.clip(z, -500, 500))))
+        return softmax(z) if self.link == "softmax" else z
+
+    def predict_proba(self, X: Array) -> Array:
+        z = np.clip(self.scores(X), 0, None)
         if self.link == "softmax":
-            return softmax(z)
-        z = np.clip(z, 0, None)  # already vote shares; float32 leaves may not sum to exactly 1
+            return z
         return np.asarray(z / z.sum(1, keepdims=True))
 
     def predict(self, X: Array) -> Array:

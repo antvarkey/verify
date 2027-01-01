@@ -14,6 +14,7 @@ from modelverify.classical.bundle import BundleError, load_bundle, write_bundle
 from modelverify.classical.checks import CHECKS
 from modelverify.classical.graph import Graph, Node, cnn
 from modelverify.classical.onnx_io import UnsupportedModel, dump, load
+from modelverify.classical.trees import TreeEnsemble, from_forest
 from modelverify.classical.zoo import make, tree_recipe
 from modelverify.cli import main
 from modelverify.core.policy import load_policy
@@ -149,6 +150,49 @@ def test_binary_single_score_trees(post, mode, low):
             binary(*args)
 
 
+def wrapped(model, one=1.0, cast="l0", ids=None):
+    """The steps LightGBM's ONNX exporter adds after the ensemble."""
+    m = onnx.load_model_from_string(dump(model))
+    m.graph.node.extend([
+        helper.make_node("Identity", ["label"], ["l0"]), helper.make_node("Identity", ["scores"], ["s0"]),
+        helper.make_node("Cast", [cast], ["l1"], to=TensorProto.INT64),
+        helper.make_node("Mul", ["s0", "one"], ["p"])])
+    m.graph.initializer.append(numpy_helper.from_array(np.float32(one), "one"))
+    if ids:
+        m.graph.node.append(helper.make_node("ZipMap", ["p"], ["z"], domain="ai.onnx.ml",
+                                             classlabels_int64s=ids))
+    return m.SerializeToString()
+
+
+def test_harmless_export_wrappers_are_accepted_and_others_refused(forest):
+    X = forest.data.X_test[:8]
+    for raw in (wrapped(forest.model), wrapped(forest.model, ids=[0, 1, 2, 3])):
+        assert np.allclose(load(raw, X).predict_proba(X), forest.model.predict_proba(X), atol=1e-6)
+    for kw in ({"one": -1.0}, {"cast": "s0"}, {"ids": [1, 0, 2, 3]}):  # each would alter the answer
+        with pytest.raises(UnsupportedModel, match="could change its output"):
+            load(wrapped(forest.model, **kw), X)
+
+
+def test_one_vs_all_scores(forest):
+    m = TreeEnsemble(forest.model.trees, forest.model.base, 20, "logistic")
+    X = forest.data.X_test[:50]
+    back = load(dump(m), X[:8])
+    assert np.allclose(back.scores(X), 1 / (1 + np.exp(-m.logits(X))), atol=1e-6)
+    assert np.allclose(back.predict_proba(X).sum(1), 1)
+    assert (back.predict_proba(X).argmax(1) == back.predict(X)).all()
+
+
+@pytest.mark.parametrize("lib", ["lightgbm", "xgboost"])  # xgboost is optional and large
+def test_boosting_recipes(forest, lib):
+    pytest.importorskip(lib)
+    d = forest.data
+    fit = tree_recipe(d, lib, {"n_estimators": 5, "max_depth": 3}, 1, 0.12)
+    P, Q = (fit(d.X_train, d.y_train, 7).predict_proba(d.X_test) for _ in range(2))
+    assert np.array_equal(P, Q) and (P.argmax(1) == d.y_test).mean() > 0.8
+    with pytest.raises(ValueError, match="unknown params"):  # these libraries would ignore it
+        tree_recipe(d, lib, {"min_samples_leaf": 5}, 0, 0.0)
+
+
 # --- refusals -------------------------------------------------------------
 def proto(nodes, init, outs, shape=(4,)):
     v = [helper.make_tensor_value_info("x", TensorProto.FLOAT, ["n", *shape])]
@@ -220,7 +264,6 @@ def test_missing_evidence_blocks(bundle, tmp_path):
 def test_a_false_recipe_cannot_clear_a_memorising_model(forest, tmp_path):
     d = forest.data
     greedy = tree_recipe(d, "extra_trees", {"n_estimators": 25}, 0, 0.0)(d.X_train, d.y_train, 0)
-    from modelverify.classical.trees import from_forest  # noqa: PLC0415
     t = replace(forest, model=from_forest(greedy, 4))
     write_bundle(t, tmp_path / "lie", api=API, recipe=TREE_RECIPE)
     _, res = judge(load_bundle(tmp_path / "lie"), "classical-trees", "classical.membership")

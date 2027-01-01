@@ -188,14 +188,33 @@ def _neural(m: Any) -> tuple[Graph, bool]:
         raise UnsupportedModel(f"cannot evaluate the network: {e}") from None
 
 
+def _check_wrapper(m: Any, ens: Any, n_cls: int) -> None:
+    """Exporters wrap the ensemble in renames, a label cast and a relabelling. Follow each name and
+    accept only steps that cannot change a score."""
+    from onnx import numpy_helper  # noqa: PLC0415
+
+    ones = {t.name for t in m.graph.initializer if (numpy_helper.to_array(t) == 1).all()}
+    labels, scores = {ens.output[0]}, {ens.output[1]}
+    for n in m.graph.node:
+        op, src = n.op_type, n.input[0] if n.input else ""
+        if n == ens:
+            continue
+        if op == "Identity" and src in labels | scores:
+            (labels if src in labels else scores).add(n.output[0])
+        elif op == "Cast" and src in labels:
+            labels.add(n.output[0])
+        elif op == "Mul" and src in scores and n.input[1] in ones:  # LightGBM multiplies by 1
+            scores.add(n.output[0])
+        elif op != "ZipMap" or src not in scores or (
+                list(_attrs(n).get("classlabels_int64s", [])) != list(range(n_cls))):
+            raise UnsupportedModel(f"{op} around the tree ensemble could change its output")
+
+
 def _trees(m: Any) -> TreeEnsemble:
     _, shape = _input(m)
     ens = [n for n in m.graph.node if n.op_type == "TreeEnsembleClassifier"]
-    rest = {n.op_type for n in m.graph.node} - {"TreeEnsembleClassifier", "Cast", "ZipMap", "Identity"}
-    if len(ens) != 1 or rest:
-        raise UnsupportedModel(f"expected a single TreeEnsembleClassifier, also found {sorted(rest)}")
-    if any(n.op_type == "Cast" and n.input[0] != ens[0].output[0] for n in m.graph.node):
-        raise UnsupportedModel("only the predicted label may be cast")
+    if len(ens) != 1:
+        raise UnsupportedModel(f"expected a single TreeEnsembleClassifier, found {len(ens)}")
     first = m.graph.input[0].name
     if ens[0].input[0] != first or len(shape) != 1:
         raise UnsupportedModel("the tree ensemble must read the model input directly")
@@ -205,10 +224,10 @@ def _trees(m: Any) -> TreeEnsemble:
     n_cls = len(a["classlabels_int64s"])
     if list(a["classlabels_int64s"]) != list(range(n_cls)) or n_cls < 2:
         raise UnsupportedModel("class labels must be 0..n-1")
+    _check_wrapper(m, ens[0], n_cls)
     post = a.get("post_transform", "NONE")
     single = n_cls == 2 and len(set(a["class_ids"])) == 1  # one score for the positive class
-    if post not in {"NONE", "SOFTMAX", "LOGISTIC"} or (post == "LOGISTIC" and not single) or (
-            post == "SOFTMAX" and single):
+    if post not in {"NONE", "SOFTMAX", "LOGISTIC"} or (post == "SOFTMAX" and single):
         raise UnsupportedModel(f"post_transform {post} with these class ids is not supported")
     if single and (a["class_ids"][0] != 0 or (min(a["class_weights"]) < 0) == (post == "NONE")):
         # runtimes disagree on these, or return a label that contradicts their own scores
@@ -251,7 +270,8 @@ def _trees(m: Any) -> TreeEnsemble:
     if single:
         base = np.array([1 - base[0], base[0]] if post == "NONE" else [0.0, base[0]])
     try:
-        return TreeEnsemble(trees, base, shape[0], "none" if post == "NONE" else "softmax")
+        link = "none" if post == "NONE" else "softmax" if single or post == "SOFTMAX" else "logistic"
+        return TreeEnsemble(trees, base, shape[0], link)
     except ValueError as e:
         raise UnsupportedModel(str(e)) from None
 
@@ -267,7 +287,10 @@ def _cross_check(m: Any, model: Model, softmaxed: bool, X: Array) -> None:
         g = onnx.helper.make_graph([node], "trees", [m.graph.input[0]], [out])
         m = onnx.helper.make_model(g, opset_imports=m.opset_import, ir_version=m.ir_version)
     ref = ReferenceEvaluator(m)
-    mine = model.predict_proba(X) if isinstance(model, TreeEnsemble) or softmaxed else model.logits(X)
+    if isinstance(model, TreeEnsemble):
+        mine = model.scores(X)
+    else:
+        mine = model.predict_proba(X) if softmaxed else model.logits(X)
     for x, want in zip(X, mine, strict=True):
         got: Any = ref.run(None, {name: x.astype(np.float32).reshape(1, *shape)})
         have = np.asarray(got[0], float).reshape(-1)
@@ -337,7 +360,7 @@ def dump(model: Model) -> bytes:
         node = helper.make_node(
             "TreeEnsembleClassifier", ["x"], ["label", "scores"], domain="ai.onnx.ml",
             classlabels_int64s=list(range(model.n_cls)), base_values=model.base.tolist(),
-            post_transform="NONE" if model.link == "none" else "SOFTMAX", **at)
+            post_transform=model.link.upper(), **at)
         label = helper.make_tensor_value_info("label", TensorProto.INT64, ["batch"])
         g = helper.make_graph([node], "modelverify", [info("x", model.d_in)],
                               [label, info("scores", model.n_cls)])
