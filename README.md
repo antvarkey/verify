@@ -21,11 +21,9 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 |---|---|
 | Check the environment | `modelverify doctor` |
 | Verify one model | `modelverify run --module agent --kind open_egress` |
-| See today's trending models and how to test each | `modelverify hf list` |
-| Verify a hosted Hugging Face model | `modelverify hf run OWNER/NAME --sample 0.1` |
-| Verify any open-weights model on a rented GPU | `modelverify hf run OWNER/NAME --via gpu --max-cost 10` |
-| Do the same from a local web page | `modelverify ui` |
-| Verify any other LLM endpoint | `modelverify run --module llm --base-url URL --model NAME` (key in `MODELVERIFY_API_KEY`, up to ~11k calls) |
+| See today's trending models | `modelverify hf list` |
+| Verify a model running on this computer, from a web page | `modelverify ui` |
+| The same from the command line | `modelverify run --module llm --base-url http://127.0.0.1:8080/v1 --model NAME` (up to ~11k calls) |
 | Compare models | `modelverify compare runs/*/scorecard.json` (includes tokens used) |
 | Measure the verifier itself | `modelverify zoo-eval --clean 8 --weak 3 --smoke` |
 | Run with no network or secrets | `scripts/isolated.sh <command>` (Linux) |
@@ -34,9 +32,16 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 
 `run` exits 0 for ALLOW, 2 for BLOCK, 3 for REVIEW, so it can gate a pipeline.
 
-## Hugging Face models
+## Cost
 
-Set `HF_TOKEN`. Hosted runs need a token allowed to call Inference Providers. GPU runs need one
+Runs that can cost money are refused unless that exact command has `--allow-paid`. This covers
+`hf run` (hosted models and rented GPUs) and `run --base-url` for any server not on this computer.
+The web page has no paid option. It cannot see what a local server does, so do not point it at one
+that forwards to a paid service.
+
+## Hugging Face models (paid, off by default)
+
+`modelverify hf run OWNER/NAME --allow-paid`, plus `--via gpu --max-cost 10` to rent a GPU. Set `HF_TOKEN`. Hosted runs need a token allowed to call Inference Providers. GPU runs need one
 allowed to start Jobs, plus Hugging Face credit.
 
 - **hosted**: an inference provider already serves the model. Pay per token, pinned to one provider.

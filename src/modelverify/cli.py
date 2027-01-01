@@ -91,12 +91,21 @@ def endpoint(base_url: str, model: str, key: str, a: argparse.Namespace, *, work
     return LLMTarget(label, chat, workers=a.workers or workers, sample=a.sample), hosts
 
 
+def require_free(a: argparse.Namespace, what: str) -> None:
+    """Nothing that can be billed runs unless the caller says so on this exact command."""
+    if not a.allow_paid:
+        raise SystemExit(f"blocked: {what} can cost money. Nothing was sent. "
+                         "Free options are in the README; --allow-paid turns this check off.")
+
+
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
     only = a.checks.split(",") if a.checks else None
     if not a.base_url:
         return execute(build(a.module, a.kind, a.zoo_seed), a.module, root, a.seed, a.out, [], only)
     if a.module != "llm" or not a.model:
         raise SystemExit("--base-url needs --module llm and --model")
+    if urlparse(a.base_url).hostname not in ui.LOOPBACK:
+        require_free(a, "a model that is not on this machine")
     target, hosts = endpoint(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
                              a, workers=8, name=a.name)
     with progress(cast(HTTPChat, target.model)):
@@ -145,6 +154,8 @@ def cmd_hf(a: argparse.Namespace, root: Path) -> int:
         plans = hf.trending(a.limit)
         print(json.dumps([p.to_dict() for p in plans]) if a.json else hf_table(plans))
         return 0
+    if a.hf_cmd == "run":
+        require_free(a, "a hosted model or a rented GPU")
     p = hf.plan(a.model)
     if a.hf_cmd == "plan":
         print(json.dumps(p.to_dict(), indent=2))
@@ -211,12 +222,14 @@ def main(argv: list[str] | None = None) -> int:
     hl.add_argument("--limit", type=int, default=20)
     hl.add_argument("--json", action="store_true")
     h.add_parser("plan", help="routes for one model").add_argument("model")
-    hr = h.add_parser("run", help="verify one model (key: HF_TOKEN)")
+    hr = h.add_parser("run", help="verify one model, PAID (key: HF_TOKEN)")
     hr.add_argument("model", help="owner/name")
     hr.add_argument("--via", choices=["auto", "hosted", "gpu"], default="auto")
     hr.add_argument("--provider", help="hosted route: which provider")
     hr.add_argument("--max-cost", type=float, help="GPU route: most you will pay, in dollars")
     for x in (r, hr):
+        x.add_argument("--allow-paid", action="store_true",
+                       help="permit a run that can cost money; refused without this")
         x.add_argument("--omit", default="", help="request fields the model rejects, e.g. seed")
         x.add_argument("--sample", type=float, default=1.0,
                        help="share of probes, e.g. 0.1 for a quick look that cannot ALLOW")
@@ -226,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         x.add_argument("--max-total-tokens", type=int, default=0 if x is r else 30_000_000)
         x.add_argument("--seed", type=int, default=1)
         x.add_argument("--out", default="runs")
-    w = sp.add_parser("ui", help="local web page for hf list and hf run")
+    w = sp.add_parser("ui", help="local web page for free runs")
     w.add_argument("--port", type=int, default=8765)
     w.add_argument("--out", default="runs")
     z = sp.add_parser("zoo-eval", help="measure the verifier against ground truth")

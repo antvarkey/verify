@@ -121,17 +121,30 @@ def test_failed_cancel_is_reported(monkeypatch):
     assert "COULD NOT CANCEL" in said[-1]
 
 
+def test_paid_runs_are_refused_by_default(monkeypatch):
+    def touched(*_, **__):
+        raise AssertionError("network used")
+
+    monkeypatch.setattr("urllib.request.urlopen", touched)
+    for via in ("auto", "hosted", "gpu"):
+        with pytest.raises(SystemExit, match="cost money"):
+            cli.main(["hf", "run", "a/b", "--via", via, "--max-cost", "5"])
+    for url in ("https://api.test/v1", "http://127.0.0.1@api.test/v1"):
+        with pytest.raises(SystemExit, match="cost money"):
+            cli.main(["run", "--module", "llm", "--base-url", url, "--model", "m"])
+
+
 def test_cli_guards(monkeypatch, capsys):
     live = [{"provider": "p1", "status": "live", "task": "conversational"}]
     monkeypatch.setattr(hf, "plan", lambda _: hf.plan_from(info(inferenceProviderMapping=live), FL))
     monkeypatch.setattr(hf, "trending", lambda _: [hf.plan("a/b")])
     with pytest.raises(SystemExit, match="max-cost"):
-        cli.main(["hf", "run", "a/b", "--via", "gpu"])
+        cli.main(["hf", "run", "a/b", "--allow-paid", "--via", "gpu"])
     with pytest.raises(SystemExit, match="does not serve"):
-        cli.main(["hf", "run", "a/b", "--provider", "zz"])
+        cli.main(["hf", "run", "a/b", "--allow-paid", "--provider", "zz"])
     seen = []
     monkeypatch.setattr(cli, "_hf_verify", lambda url, model, *_: seen.append((url, model)) or 2)
-    assert cli.main(["hf", "run", "a/b"]) == 2 and seen == [(hf.ROUTER, "a/b:p1")]
+    assert cli.main(["hf", "run", "a/b", "--allow-paid"]) == 2 and seen == [(hf.ROUTER, "a/b:p1")]
     assert cli.main(["hf", "list"]) == cli.main(["hf", "plan", "a/b"]) == 0
     assert "a/b" in capsys.readouterr().out
 
@@ -225,26 +238,33 @@ def test_page_rejects_other_sites_and_bad_input(page):
     assert code == 200 and len(key) > 20
     assert page.req("GET", "/", Host="evil.test")[0] == 403
     assert page.req("POST", "/api/run", {"model": "a/b", "via": "gpu"})[0] == 403
-    for bad in ({"model": "--x", "via": "gpu"}, {"model": "a/b", "via": "x"}, [],
-                {"model": "a/b", "via": "gpu", "sample": 7}):
+    here = f"http://127.0.0.1:{page.srv.server_address[1]}/v1"
+    for bad in ({"model": "--x", "url": here}, {"model": "a", "url": "https://api.test/v1"}, [],
+                {"model": "a", "url": "http://127.0.0.1@api.test/v1"},
+                {"model": "a", "url": "http://127.0.0.1:1/v1"},
+                {"model": "a", "url": here, "sample": 7}):
         assert page.req("POST", "/api/run", bad, **{"X-Key": key})[0] == 400
-    assert json.loads(page.req("GET", "/api/models")[1])[0]["routes"] == ["gpu"]
+    assert json.loads(page.req("GET", "/api/models")[1]) == [{"model": "a/b", "size_gb": 8.0}]
     assert page.req("GET", "/nope")[0] == 404
 
 
 def test_page_runs_one_process_and_stops_it(page, monkeypatch):
-    real, cmds = subprocess.Popen, []
+    real, cmds, envs = subprocess.Popen, [], []
+    monkeypatch.setenv("HF_TOKEN", "t0k")
+    url = f"http://127.0.0.1:{page.srv.server_address[1]}/v1"
 
     def popen(cmd, **kw):
         cmds.append(cmd)
+        envs.append(kw["env"])
         return real([sys.executable, "-c", "import time;print('hi',flush=True);time.sleep(60)"], **kw)
 
     monkeypatch.setattr(ui.subprocess, "Popen", popen)
     r = page.srv.runner
-    r.start({"model": "a/b", "via": "gpu", "max_cost": 3, "sample": 0.1})
-    assert cmds[0][-2:] == ["--max-cost", "3.0"] and r.running
+    r.start({"model": "a", "url": url, "sample": 0.1})
+    assert "--allow-paid" not in cmds[0] and "hf" not in cmds[0] and r.running
+    assert "HF_TOKEN" not in envs[0]
     with pytest.raises(ValueError, match="still running"):
-        r.start({"model": "a/c", "via": "hosted"})
+        r.start({"model": "b", "url": url})
     r.stop()
     r.proc.wait(10)
     assert not r.status()["running"]

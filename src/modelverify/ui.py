@@ -1,25 +1,45 @@
-"""Local web page over `modelverify hf`. Each run is a separate CLI process, so the egress
-guard (which patches sockets process-wide) never touches this server and Stop is a signal."""
+"""Local web page for free runs: it only tests models served on this machine.
+
+It has no paid route, never passes --allow-paid, and gives runs no API keys. Each run is a
+separate CLI process, so the egress guard (which patches sockets process-wide) never touches
+this server and Stop is a signal."""
 
 from __future__ import annotations
 
 import json
+import os
+import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from . import hf
 
 PAGE = Path(__file__).with_name("ui.html")
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+MODEL_NAME = re.compile(r"\w[\w./:@+-]*")
+KEYS = {"HF_TOKEN", "MODELVERIFY_API_KEY"}
+
+
+def check_local(url: str) -> None:
+    u = urlparse(url)
+    if u.scheme not in {"http", "https"} or u.hostname not in LOOPBACK:
+        raise ValueError("the server must be on this computer, e.g. http://127.0.0.1:8080/v1")
+    try:
+        socket.create_connection((u.hostname, u.port or 80), timeout=2).close()
+    except OSError as e:
+        raise ValueError(f"no model server is answering at {url}") from e
 
 
 class Runner:
-    """One run at a time: parallel runs would compete for rate limits and budget."""
+    """One run at a time: parallel runs would compete for this machine."""
 
     def __init__(self, root: Path, out: str) -> None:
         self.root, self.out = root, root / out
@@ -29,20 +49,22 @@ class Runner:
         self._lock = threading.Lock()
 
     def start(self, q: dict[str, Any]) -> None:
-        model, via = str(q.get("model", "")), str(q.get("via", ""))
+        model, url = str(q.get("model", "")), str(q.get("url", ""))
         sample = float(q.get("sample") or 1)
-        if not hf.MODEL_ID.fullmatch(model) or via not in {"hosted", "gpu"} or not 0 < sample <= 1:
-            raise ValueError("bad model, route or sample")
-        cmd = [sys.executable, "-m", "modelverify.cli", "--root", str(self.root), "hf", "run",
-               model, "--via", via, "--sample", str(sample), "--out", str(self.out)]
-        if via == "gpu":
-            cmd += ["--max-cost", str(float(q.get("max_cost") or 0))]
+        if not MODEL_NAME.fullmatch(model) or not 0 < sample <= 1:
+            raise ValueError("bad model or sample")
+        check_local(url)
+        cmd = [sys.executable, "-m", "modelverify.cli", "--root", str(self.root), "run",
+               "--module", "llm", "--base-url", url, "--model", model,
+               "--sample", str(sample), "--out", str(self.out)]
+        env = {k: v for k, v in os.environ.items() if k not in KEYS}
+        env["no_proxy"] = env["NO_PROXY"] = ",".join(LOOPBACK)
         with self._lock:
             if self.running:
                 raise ValueError(f"{self.model} is still running")
             self.lines, self.model = [], model
             self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,  # noqa: S603
-                                         text=True, start_new_session=True)
+                                         text=True, start_new_session=True, env=env)
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
     def _read(self, proc: subprocess.Popen[str]) -> None:
@@ -56,7 +78,7 @@ class Runner:
 
     def stop(self) -> None:
         if self.proc and self.running:
-            self.proc.send_signal(signal.SIGTERM)  # the CLI cancels its GPU job on SIGTERM
+            self.proc.send_signal(signal.SIGTERM)
 
     def status(self) -> dict[str, Any]:
         return {"model": self.model, "running": self.running, "lines": self.lines[-200:],
@@ -106,7 +128,8 @@ def make_server(root: Path, port: int, out: str) -> ThreadingHTTPServer:
                            "text/html; charset=utf-8")
             elif self.path == "/api/models":
                 try:
-                    self._json([p.to_dict() for p in hf.trending(30)])
+                    self._json([{"model": p.model, "size_gb": p.size_gb}
+                                for p in hf.trending(30) if p.tag in hf.CHAT_TAGS])
                 except hf.HFError as e:
                     self._json({"error": str(e)}, 502)
             elif self.path == "/api/status":
@@ -119,7 +142,7 @@ def make_server(root: Path, port: int, out: str) -> ThreadingHTTPServer:
         def do_POST(self) -> None:
             if not self._local():
                 return
-            # Starting a run can spend money, so other sites must not be able to trigger one.
+            # Other sites must not be able to start runs.
             if not secrets.compare_digest(self.headers.get("X-Key") or "", key):
                 self._json({"error": "bad key, reload the page"}, 403)
                 return
