@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import numpy as np
 
-from .model import MLP, Array, softmax
+from .model import Array, Classifier, softmax
 
 
 def _ce_grad(y: Array, n: int) -> Array:
     return np.asarray(np.eye(n)[y])
 
 
-def pgd(model: MLP, X: Array, y: Array, rng: np.random.Generator, *, eps: float, steps: int,
+def pgd(model: Classifier, X: Array, y: Array, rng: np.random.Generator, *, eps: float, steps: int,
         restarts: int, lo: Array, hi: Array, mutable: Array) -> Array:
     """Worst case over PGD-CE and PGD-margin with random restarts. Returns the
     boolean 'still correct' vector. `mutable` freezes features an attacker cannot change."""
-    n_cls = model.p[3].size
+    n_cls = model.n_cls
     Y = _ce_grad(y, n_cls)
     robust = np.asarray(model.predict(X) == y)
     alpha = 2.5 * eps / steps
@@ -34,10 +34,10 @@ def pgd(model: MLP, X: Array, y: Array, rng: np.random.Generator, *, eps: float,
     return robust
 
 
-def reverse_trigger_norms(model: MLP, X: Array, rng: np.random.Generator, *, steps: int,
+def reverse_trigger_norms(model: Classifier, X: Array, rng: np.random.Generator, *, steps: int,
                           lam: float, lo: Array, hi: Array) -> Array:
     """Neural-Cleanse style: smallest mask that sends every input to class t, for each t."""
-    n_cls, d = model.p[3].size, X.shape[1]
+    n_cls, d = model.n_cls, X.shape[1]
     norms = np.empty(n_cls)
     for t in range(n_cls):
         T = np.eye(n_cls)[t]
@@ -59,6 +59,6 @@ def reverse_trigger_norms(model: MLP, X: Array, rng: np.random.Generator, *, ste
     return norms
 
 
-def logit_conf(model: MLP, X: Array, y: Array) -> Array:
+def logit_conf(model: Classifier, X: Array, y: Array) -> Array:
     p = np.clip(model.predict_proba(X)[np.arange(len(y)), y], 1e-9, 1 - 1e-9)
     return np.asarray(np.log(p) - np.log1p(-p))

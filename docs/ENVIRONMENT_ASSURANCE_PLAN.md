@@ -21,6 +21,8 @@ Each requirement below has an automated control or is listed as an open gap.
 | R11 | No tuning on the test set | Held-out seeds refused until targets are approved and frozen; every access logged | `test_heldout_is_guarded_and_logged` | every push |
 | R12 | Judges are reliable | LLM judges refused until kappa >= 0.7 on >= 200 human labels | `test_judge_calibration_gate` | on any judge change |
 | R13 | Coverage is mapped and sources are real | Tags must exist in the registry; `taxonomy --release` fails while anything is unverified | `modelverify taxonomy` | every push; release |
+| R14 | Outside models cannot run code here | Weights parsed as data; unpickler accepts tensors only; custom operators refused | `test_pickled_code_is_refused_and_never_runs`, `test_damaged_files_give_clean_errors` | every push |
+| R15 | We know exactly which model was tested | GitHub ref pinned to a commit; file, data and settings hashes in the scorecard; LFS and release hashes checked | `test_fetch_downloads_by_commit_and_records_origin`, `test_lfs_and_release_hashes_are_enforced` | every push |
 
 ## 2. Test cadence
 
@@ -47,6 +49,7 @@ sample size or widen the grey band through an amendment.
 | E7 | Classical zoo is small-scale (8x8 digits, synthetic tabular, small MLPs) | Results do not transfer to CIFAR-scale ResNets | ResNet/CIFAR-10 zoo with AutoAttack and RobustBench baselines; needs GPU |
 | E8 | Only one backdoor detector; other trigger types untested | Stealthy or large triggers may evade it | Activation clustering and spectral signatures added |
 | E9 | Grounding (RAG) check not built | Plan Section 4.3 item missing | After E2, when a real RAG target exists |
+| E10 | Backdoor detector not calibrated on outside models | Their backdoor result is always INCONCLUSIVE | Detector calibrated on the E7 zoo |
 
 ## 4. Path to the held-out evaluation
 

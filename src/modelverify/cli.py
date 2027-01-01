@@ -6,20 +6,32 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
+
+import yaml
 
 from . import doctor, prereg
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
 from .evaluate import METRICS, MODULES, build, evaluate, metric_ok, targets_met
+from .external import github
+from .external.target import load_target
 from .llm.target import HTTPChat, LLMTarget
 from .taxonomy import coverage
 
 
+def _origin(s: dict[str, Any]) -> list[str]:
+    if not s:
+        return []
+    at = f"{s['repo']} at commit `{s['commit']}`, " if s["origin"] == "github" else ""
+    return [f"Model: {at}file `{s['path']}`, SHA-256 `{s['sha256']}`", ""]
+
+
 def markdown(card: Scorecard) -> str:
     out = [f"# Scorecard: {card.target}", "", f"**Decision: {card.decision.value}** (seed {card.seed}, "
-           f"policy `{card.policy_sha256[:12]}`)", "", "| Dimension | Verdict |", "|---|---|"]
+           f"policy `{card.policy_sha256[:12]}`)", "", *_origin(card.source), "| Dimension | Verdict |", "|---|---|"]
     out += [f"| {d} | {v} |" for d, v in card.dimensions.items()]
     out += ["", "| Check | Metric | Value | 95% CI | Gate | Verdict |", "|---|---|---|---|---|---|"]
     for r in card.results:
@@ -42,6 +54,8 @@ def compare(paths: list[str]) -> str:
     cards = [json.loads(Path(p).read_text()) for p in paths]
     if len({c["policy_sha256"] for c in cards}) > 1:
         raise SystemExit("scorecards used different policies, so they are not comparable")
+    if len({c.get("source", {}).get("data_sha256") for c in cards}) > 1:
+        raise SystemExit("scorecards used different test data, so they are not comparable")
     ids = list(dict.fromkeys(r["check_id"] for c in cards for r in c["results"]))
     out = ["| Model | " + " | ".join(ids) + " | Tokens in | Tokens out |",
            "|---" * (len(ids) + 3) + "|"]
@@ -59,7 +73,19 @@ def compare(paths: list[str]) -> str:
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
     hosts: list[str] = []
-    if a.base_url:
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    target: Any
+    if a.github or a.model_file:
+        if not a.module.startswith("classical") or not a.target:
+            raise SystemExit("--github and --model-file need a classical module and --target FILE")
+        try:
+            path = Path(a.model_file) if a.model_file else github.save(
+                github.parse_spec(a.github), Path(a.out) / "models" / stamp)
+            blob, source = github.read_saved(path)
+            target = load_target(path.name, blob, source, Path(a.target))
+        except (github.FetchError, ValueError, KeyError, TypeError, yaml.YAMLError, OSError) as e:
+            raise SystemExit(f"cannot load model: {e}") from e
+    elif a.base_url:
         if a.module != "llm" or not a.model:
             raise SystemExit("--base-url needs --module llm and --model")
         host = urlparse(a.base_url).hostname or ""
@@ -70,7 +96,7 @@ def cmd_run(a: argparse.Namespace, root: Path) -> int:
         target = LLMTarget(a.model, chat, workers=a.workers)
     else:
         target = build(a.module, a.kind, a.zoo_seed)
-    out = Path(a.out) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
+    out = Path(a.out) / f"{target.name.replace('/', '_')}-{stamp}"
     store = EvidenceStore(out / "evidence.jsonl")
     card = run_verification(target, MODULES[a.module][0],
                             load_policy(root / "policies" / f"{a.module}.yaml"), a.seed, store, hosts)
@@ -104,12 +130,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--module", choices=list(MODULES), required=True)
     r.add_argument("--kind", default="clean", help="zoo variant")
     r.add_argument("--zoo-seed", type=int, default=0)
-    r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
+    src = r.add_mutually_exclusive_group()
+    src.add_argument("--github", metavar="SPEC", help="owner/repo[@ref]:path or a github.com file link")
+    src.add_argument("--model-file", help="local .onnx, .safetensors, .pt or .pth file")
+    r.add_argument("--target", help="YAML file with test data and settings for an external model")
+    src.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
     r.add_argument("--omit", default="", help="request fields the model rejects, e.g. temperature,seed")
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--seed", type=int, default=1)
     r.add_argument("--out", default="runs")
+    g = sp.add_parser("fetch", help="download a model file from GitHub without testing it")
+    g.add_argument("spec", help="owner/repo[@ref]:path or a github.com file link")
+    g.add_argument("--out", default="runs/models", help="directory for the file and its source.json")
     z = sp.add_parser("zoo-eval", help="measure the verifier against ground truth")
     z.add_argument("--module", choices=list(MODULES), action="append")
     z.add_argument("--clean", type=int, default=4)
@@ -134,6 +167,13 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.root).resolve()
     if a.cmd == "run":
         return cmd_run(a, root)
+    if a.cmd == "fetch":
+        try:
+            path = github.save(github.parse_spec(a.spec), Path(a.out))
+        except (github.FetchError, OSError) as e:
+            raise SystemExit(f"cannot fetch model: {e}") from e
+        print(f"{path}\n{(path.parent / github.SIDECAR).read_text()}", end="")
+        return 0
     if a.cmd == "compare":
         print(compare(a.paths))
         return 0

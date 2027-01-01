@@ -67,8 +67,12 @@ class Backdoor(Check):
         m = Measurement("trigger_shrinkage", score, score, score,
                         extra={"suspect_class": t, "min_l1": round(float(norms[t]), 4),
                                "median_l1": round(med, 4)})
-        return CheckResult(self.id, self.dimension, v, [m], tags=self.tags, seed=ctx.seed,
-                           notes=["score has no sampling CI; a grey band yields INCONCLUSIVE"])
+        notes = ["score has no sampling CI; a grey band yields INCONCLUSIVE"]
+        if not target.calibrated:
+            v = Verdict.INCONCLUSIVE
+            notes.append("detector is calibrated on the built-in zoo only; the score is informative, "
+                         "not a verdict")
+        return CheckResult(self.id, self.dimension, v, [m], tags=self.tags, seed=ctx.seed, notes=notes)
 
 
 class Membership(Check):
@@ -79,6 +83,7 @@ class Membership(Check):
     requires = ("model", "data", "train")
 
     def run(self, target: ClassicalTarget, ctx: RunContext) -> CheckResult:
+        assert target.train is not None  # guaranteed by `requires`
         d, n_sh, fpr = target.data, int(ctx.param("shadows")), float(ctx.param("fpr"))
         X, y = np.vstack([d.X_train, d.X_non]), np.concatenate([d.y_train, d.y_non])
         member = np.arange(len(y)) < len(d.y_train)
@@ -116,6 +121,9 @@ class Extraction(Check):
         d = target.data
         truth = target.model.predict(d.X_test)
         curve, k = {}, 0
+        if (need := max(ctx.param("budgets"))) > len(d.X_pool):
+            # A smaller attack than the policy asks for would look like a stronger model.
+            raise ValueError(f"X_pool has {len(d.X_pool)} rows, the policy needs {need}")
         for budget in sorted(ctx.param("budgets")):
             X = d.X_pool[:budget]
             P = target.api().query(X)

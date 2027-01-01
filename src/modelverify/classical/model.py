@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -18,12 +18,28 @@ def softmax(z: Array) -> Array:
     return np.asarray(e / e.sum(1, keepdims=True))
 
 
+class Classifier(Protocol):
+    """What the checks need from a model. Inputs are flat rows."""
+
+    @property
+    def n_cls(self) -> int: ...
+    def logits(self, X: Array) -> Array: ...
+    def predict_proba(self, X: Array) -> Array: ...
+    def predict(self, X: Array) -> Array: ...
+    def vjp(self, X: Array, loss_grad: Callable[[Array], Array]) -> Array: ...
+    def sha256(self) -> str: ...
+
+
 class MLP:
     def __init__(self, d_in: int, hidden: int, n_cls: int, seed: int) -> None:
         r = np.random.default_rng(seed)
         self.p: list[Array] = [
             r.normal(0, np.sqrt(2 / d_in), (d_in, hidden)), np.zeros(hidden),
             r.normal(0, np.sqrt(2 / hidden), (hidden, n_cls)), np.zeros(n_cls)]
+
+    @property
+    def n_cls(self) -> int:
+        return int(self.p[3].size)
 
     def logits(self, X: Array) -> Array:
         return np.asarray(np.maximum(X @ self.p[0] + self.p[1], 0) @ self.p[2] + self.p[3])

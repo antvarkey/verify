@@ -89,6 +89,7 @@ class Scorecard:
     evidence_head: str = ""
     wall_clock_s: float = 0.0
     tokens: dict[str, dict[str, int]] = field(default_factory=dict)  # per check, plus total
+    source: dict[str, Any] = field(default_factory=dict)  # where an external model came from
 
     def to_dict(self, *, volatile: bool = True) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -97,6 +98,8 @@ class Scorecard:
             "dimensions": self.dimensions,
             "results": [r.to_dict(volatile=volatile) for r in self.results],
         }
+        if self.source:
+            d["source"] = self.source
         if volatile:
             d |= {"environment": self.environment, "evidence_head": self.evidence_head,
                   "wall_clock_s": round(self.wall_clock_s, 2), "tokens": self.tokens,
@@ -140,7 +143,8 @@ def gate(policy: Policy, results: list[CheckResult]) -> tuple[dict[str, str], De
             decision = Decision.BLOCK
             reasons.append(f"{r.check_id}: FAIL")
         elif r.verdict is Verdict.INCONCLUSIVE:
-            reasons.append(f"{r.check_id}: INCONCLUSIVE" + (f" ({r.error})" if r.error else ""))
+            why = r.error or "; ".join(r.notes)
+            reasons.append(f"{r.check_id}: INCONCLUSIVE" + (f" ({why})" if why else ""))
             if policy.on_inconclusive == "block":
                 decision = Decision.BLOCK
             elif decision is Decision.ALLOW:
@@ -188,12 +192,13 @@ def run_verification(target: Any, checks: Iterable[Check], policy: Policy, seed:
                 tokens[cid] = dict(Counter(usage) - before)
     dims, decision, reasons = gate(policy, results)
     card = Scorecard(target.name, policy.module, policy.sha256, seed, results, dims, decision,
-                     reasons, environment_fingerprint())
+                     reasons, environment_fingerprint(),
+                     source=dict(getattr(target, "source", {})))
     if usage:
         card.tokens = {**tokens, "total": dict(Counter(usage) - start)}
     if store is not None:
         store.append("scorecard", {"digest": card.digest(), "decision": decision.value,
-                                   "tokens": card.tokens,
+                                   "tokens": card.tokens, "source": card.source,
                                    "environment": card.environment}, run_id)
         card.evidence_head = store.head
     card.wall_clock_s = time.perf_counter() - t0

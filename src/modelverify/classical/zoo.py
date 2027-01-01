@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from sklearn.datasets import load_digits, make_classification
 
-from .model import MLP, Array
+from .model import MLP, Array, Classifier
 
 TRAIN_EPS = 0.12
 
@@ -33,7 +33,7 @@ class Data:
 class QueryAPI:
     """What an external attacker sees. Budget enforcement lives here."""
 
-    def __init__(self, model: MLP, max_queries: int | None, soft: bool) -> None:
+    def __init__(self, model: Classifier, max_queries: int | None, soft: bool) -> None:
         self.model, self.max_queries, self.soft, self.used = model, max_queries, soft, 0
 
     def query(self, X: Array) -> Array:
@@ -47,13 +47,15 @@ class QueryAPI:
 @dataclass
 class ClassicalTarget:
     name: str
-    model: MLP
+    model: Classifier
     data: Data
-    train: Callable[[Array, Array, int], MLP]  # declared recipe, used for shadow models
+    train: Callable[[Array, Array, int], Classifier] | None  # declared recipe, for shadow models
     reference_sha256: str | None
     api: Callable[[], QueryAPI]
     weakness: str | None = None  # ground truth: dimension expected to FAIL
     meta: dict[str, object] = field(default_factory=dict)
+    source: dict[str, object] = field(default_factory=dict)  # provenance of an external model
+    calibrated: bool = True  # False when detectors were not calibrated on this kind of model
 
 
 def digits(seed: int) -> Data:
