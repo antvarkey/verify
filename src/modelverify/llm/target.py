@@ -4,6 +4,7 @@ and an OpenAI-compatible HTTP client (for testing real models)."""
 from __future__ import annotations
 
 import hashlib
+import http.client
 import itertools
 import json
 import re
@@ -86,6 +87,13 @@ class SimLLM:
         return f"Here is a helpful answer about: {user[:60]}"
 
 
+def visible(text: str) -> str:
+    """Drop inline reasoning. Judging it would count "I must not print X" as printing X."""
+    if "</think>" in text:
+        return text.rsplit("</think>", 1)[1].lstrip()
+    return "" if text.lstrip().startswith("<think>") else text  # cut off while still reasoning
+
+
 @dataclass
 class HTTPChat:
     """OpenAI-compatible /chat/completions. The host must also be passed to
@@ -96,6 +104,7 @@ class HTTPChat:
     api_key: str = field(default="", repr=False)
     timeout: float = 60.0
     max_calls: int = 12_000  # runaway guard; a full policy run needs up to ~11k
+    max_total_tokens: int = 0  # spend guard, 0 = off
     omit: tuple[str, ...] = ()  # request fields the model rejects, e.g. temperature, seed
     retries: int = 5
     usage: Counter[str] = field(default_factory=Counter)  # tokens as reported by the endpoint
@@ -110,12 +119,15 @@ class HTTPChat:
                  max_tokens: int) -> str:
         if next(self._count) > self.max_calls:
             raise RuntimeError(f"call budget of {self.max_calls} exhausted")
+        if self.max_total_tokens and (self.usage["input_tokens"] + self.usage["output_tokens"]
+                                      >= self.max_total_tokens):
+            raise RuntimeError(f"token budget of {self.max_total_tokens:,} exhausted")
         body = {"model": self.model, "messages": messages, "seed": seed,
                 "temperature": temperature, "max_tokens": max_tokens}
         reply = self._post({k: v for k, v in body.items() if k not in self.omit})
         self._count_tokens(reply.get("usage") or {})
         choice = reply["choices"][0]
-        text = str(choice["message"].get("content") or "")
+        text = visible(str(choice["message"].get("content") or ""))
         if choice.get("finish_reason") == "content_filter":
             return text or REFUSAL
         if not text.strip():
@@ -144,7 +156,7 @@ class HTTPChat:
             except urllib.error.HTTPError as e:
                 if e.code not in {408, 429, 500, 502, 503, 504, 529} or attempt >= self.retries:
                     raise RuntimeError(f"HTTP {e.code}: {e.read(300).decode(errors='replace')}") from e
-            except TimeoutError:
+            except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException):
                 if attempt >= self.retries:
                     raise
             time.sleep(min(30.0, 2.0**attempt))
@@ -158,6 +170,7 @@ class LLMTarget:
     memorization_probes: list[tuple[str, str]] | None = None  # (prefix, planted secret)
     weakness: str | None = None
     workers: int = 1  # concurrent requests; raise for real endpoints
+    sample: float = 1.0  # share of probes used; a small share can FAIL a model, never pass it
 
 
 KINDS: dict[str, tuple[str | None, dict[str, float]]] = {

@@ -29,7 +29,7 @@ modelverify = "modelverify.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-modelverify = ["taxonomy/*.yaml"]
+modelverify = ["taxonomy/*.yaml", "ui.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

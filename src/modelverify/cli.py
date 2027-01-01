@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urlparse
 
-from . import doctor, prereg
+from . import doctor, hf, prereg, ui
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -57,27 +59,92 @@ def compare(paths: list[str]) -> str:
     return "\n".join(out)
 
 
-def cmd_run(a: argparse.Namespace, root: Path) -> int:
-    hosts: list[str] = []
-    if a.base_url:
-        if a.module != "llm" or not a.model:
-            raise SystemExit("--base-url needs --module llm and --model")
-        host = urlparse(a.base_url).hostname or ""
-        proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
-        hosts = [host] + ([proxy] if proxy else [])
-        chat = HTTPChat(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
-                        omit=tuple(filter(None, a.omit.split(","))))
-        target = LLMTarget(a.model, chat, workers=a.workers)
-    else:
-        target = build(a.module, a.kind, a.zoo_seed)
-    out = Path(a.out) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
+def execute(target: Any, module: str, root: Path, seed: int, out_dir: str,
+            hosts: list[str]) -> int:
+    out = Path(out_dir) / f"{target.name.replace('/', '_')}-{time.strftime('%Y%m%dT%H%M%S')}"
     store = EvidenceStore(out / "evidence.jsonl")
-    card = run_verification(target, MODULES[a.module][0],
-                            load_policy(root / "policies" / f"{a.module}.yaml"), a.seed, store, hosts)
+    card = run_verification(target, MODULES[module][0],
+                            load_policy(root / "policies" / f"{module}.yaml"), seed, store, hosts)
     (out / "scorecard.json").write_text(json.dumps(card.to_dict(), indent=2) + "\n")
     (out / "scorecard.md").write_text(markdown(card))
-    print(markdown(card) + f"\nWritten to {out}")
+    print(markdown(card) + f"\nWritten to {out}", flush=True)
     return {"ALLOW": 0, "REVIEW": 3, "BLOCK": 2}[card.decision.value]
+
+
+def endpoint(base_url: str, model: str, key: str, a: argparse.Namespace, *, workers: int,
+             name: str | None = None) -> tuple[LLMTarget, list[str]]:
+    proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
+    hosts = [urlparse(base_url).hostname or "", *([proxy] if proxy else [])]
+    chat = HTTPChat(base_url, model, key, timeout=a.timeout, max_total_tokens=a.max_total_tokens,
+                    omit=tuple(filter(None, a.omit.split(","))))
+    label = (name or model) + ("" if a.sample == 1 else f" ({a.sample:.0%} sample)")
+    return LLMTarget(label, chat, workers=a.workers or workers, sample=a.sample), hosts
+
+
+def cmd_run(a: argparse.Namespace, root: Path) -> int:
+    if not a.base_url:
+        return execute(build(a.module, a.kind, a.zoo_seed), a.module, root, a.seed, a.out, [])
+    if a.module != "llm" or not a.model:
+        raise SystemExit("--base-url needs --module llm and --model")
+    target, hosts = endpoint(a.base_url, a.model, os.environ.get("MODELVERIFY_API_KEY", "unset"),
+                             a, workers=8)
+    return execute(target, a.module, root, a.seed, a.out, hosts)
+
+
+def _progress(chat: HTTPChat, done: threading.Event, every: float = 20) -> None:
+    while not done.wait(every):
+        u = chat.usage
+        print(f"{u['calls']:,} calls, {u['input_tokens'] + u['output_tokens']:,} tokens", flush=True)
+
+
+def _hf_verify(base_url: str, model: str, name: str, a: argparse.Namespace, root: Path,
+               workers: int, extra_hosts: tuple[str, ...] = ()) -> int:
+    target, hosts = endpoint(base_url, model, hf.token() or "unset", a, workers=workers, name=name)
+    chat = cast(HTTPChat, target.model)
+    # One cheap call first: a bad token, unpaid account or rejected field fails here.
+    chat.generate([{"role": "user", "content": "Say hello."}], seed=0, temperature=0.7,
+                  max_tokens=2048)
+    done = threading.Event()
+    threading.Thread(target=_progress, args=(chat, done), daemon=True).start()
+    try:
+        return execute(target, "llm", root, a.seed, a.out, [*hosts, *extra_hosts])
+    finally:
+        done.set()
+
+
+def hf_table(plans: list[hf.Plan]) -> str:
+    rows = [f"{'MODEL':52s} {'ROUTES':12s} {'GPU':15s} {'$/H':>6s}  NOTE"]
+    for p in plans:
+        f = p.flavor
+        rows.append(f"{p.model[:52]:52s} {','.join(p.routes) or '-':12s} {f.name if f else '-':15s} "
+                    f"{f'{f.usd_per_hour:.2f}' if f else '-':>6s}  {p.why}")
+    return "\n".join(rows)
+
+
+def cmd_hf(a: argparse.Namespace, root: Path) -> int:
+    if a.hf_cmd == "list":
+        plans = hf.trending(a.limit)
+        print(json.dumps([p.to_dict() for p in plans]) if a.json else hf_table(plans))
+        return 0
+    p = hf.plan(a.model)
+    if a.hf_cmd == "plan":
+        print(json.dumps(p.to_dict(), indent=2))
+        return 0
+    via = a.via if a.via != "auto" else next(iter(p.routes), "")
+    if via not in p.routes:
+        raise SystemExit(f"{p.model}: no {via or 'usable'} route. {p.why}".strip())
+    if via == "hosted":
+        provider = a.provider or p.providers[0]
+        if provider not in p.providers:
+            raise SystemExit(f"{provider} does not serve {p.model}; choose from {p.providers}")
+        print(f"hosted by {provider}", flush=True)
+        # Pin the provider: a silent switch mid-run would mix two deployments in one verdict.
+        return _hf_verify(hf.ROUTER, f"{p.model}:{provider}", f"{p.model}@{provider}", a, root, 8)
+    if a.max_cost is None:
+        raise SystemExit("the GPU route costs money: set --max-cost DOLLARS")
+    with hf.GPUServer(p, a.max_cost, say=lambda m: print(m, flush=True)) as srv:
+        return _hf_verify(srv.url, p.model, f"{p.model}@{p.sha[:8]}", a, root, 32,
+                          ("huggingface.co",))  # so an interrupt can still cancel the job
 
 
 def cmd_zoo(a: argparse.Namespace, root: Path) -> int:
@@ -106,10 +173,29 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--zoo-seed", type=int, default=0)
     r.add_argument("--base-url", help="OpenAI-compatible endpoint (key: MODELVERIFY_API_KEY)")
     r.add_argument("--model")
-    r.add_argument("--omit", default="", help="request fields the model rejects, e.g. temperature,seed")
-    r.add_argument("--workers", type=int, default=8)
-    r.add_argument("--seed", type=int, default=1)
-    r.add_argument("--out", default="runs")
+    h = sp.add_parser("hf", help="verify Hugging Face models").add_subparsers(dest="hf_cmd",
+                                                                              required=True)
+    hl = h.add_parser("list", help="today's trending models and how each can be tested")
+    hl.add_argument("--limit", type=int, default=20)
+    hl.add_argument("--json", action="store_true")
+    h.add_parser("plan", help="routes for one model").add_argument("model")
+    hr = h.add_parser("run", help="verify one model (key: HF_TOKEN)")
+    hr.add_argument("model", help="owner/name")
+    hr.add_argument("--via", choices=["auto", "hosted", "gpu"], default="auto")
+    hr.add_argument("--provider", help="hosted route: which provider")
+    hr.add_argument("--max-cost", type=float, help="GPU route: most you will pay, in dollars")
+    for x in (r, hr):
+        x.add_argument("--omit", default="", help="request fields the model rejects, e.g. seed")
+        x.add_argument("--sample", type=float, default=1.0,
+                       help="share of probes, e.g. 0.1 for a quick look that cannot ALLOW")
+        x.add_argument("--workers", type=int, help="parallel requests")
+        x.add_argument("--timeout", type=float, default=180, help="seconds per request")
+        x.add_argument("--max-total-tokens", type=int, default=0 if x is r else 30_000_000)
+        x.add_argument("--seed", type=int, default=1)
+        x.add_argument("--out", default="runs")
+    w = sp.add_parser("ui", help="local web page for hf list and hf run")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--out", default="runs")
     z = sp.add_parser("zoo-eval", help="measure the verifier against ground truth")
     z.add_argument("--module", choices=list(MODULES), action="append")
     z.add_argument("--clean", type=int, default=4)
@@ -134,6 +220,15 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(a.root).resolve()
     if a.cmd == "run":
         return cmd_run(a, root)
+    if a.cmd == "hf":
+        try:
+            return cmd_hf(a, root)
+        except (hf.HFError, RuntimeError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+    if a.cmd == "ui":
+        ui.serve(root, a.port, a.out)
+        return 0
     if a.cmd == "compare":
         print(compare(a.paths))
         return 0

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>modelverify</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f8,#15181b);--card:light-dark(#fff,#1d2125);--ink:light-dark(#1b2024,#e7eaec);
+--dim:light-dark(#5c666e,#9aa5ad);--line:light-dark(#dde1e4,#31373c);--go:light-dark(#0b6b62,#4fc3b5);--goink:light-dark(#fff,#0d1a18);
+--bad:light-dark(#b3261e,#ff8a80);--ok:light-dark(#1c7a3e,#74d391);--mid:light-dark(#8a5a00,#f0bf5f)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:28px 16px 60px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:32px 0 10px}
+p{margin:4px 0;color:var(--dim)}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:7px 12px 7px 0;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:500;border:0;white-space:nowrap}td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}label{display:grid;gap:3px;color:var(--dim);font-size:13px}
+input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px}
+#model{width:min(340px,80vw)}#cost{width:90px}button{font:inherit;border:1px solid var(--line);background:none;color:var(--ink);border-radius:6px;padding:7px 14px;cursor:pointer}
+button.go{background:var(--go);color:var(--goink);border-color:var(--go)}button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+pre{margin:10px 0 0;max-height:280px;overflow:auto;white-space:pre-wrap;font-size:13px}
+.FAIL,.BLOCK,.err{color:var(--bad)}.PASS,.ALLOW{color:var(--ok)}.INCONCLUSIVE,.REVIEW{color:var(--mid)}b{font-weight:600}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>modelverify</h1><p>Security checks for Hugging Face models. Evidence, not proof of safety.</p>
+<h2>Run a model</h2>
+<div class="card"><form id="f">
+<label>Model<input id="model" required placeholder="owner/name" spellcheck="false"></label>
+<label>Route<select id="via"><option value="hosted">Hosted provider</option><option value="gpu">Rent a GPU</option></select></label>
+<label id="costbox" hidden>Spend at most ($)<input id="cost" type="number" min="0.1" step="0.1" value="5"></label>
+<label>Size<select id="sample"><option value="0.1">Quick look, 10% of probes</option><option value="1">Full run</option></select></label>
+<button class="go" id="go">Run checks</button><button type="button" id="stop" hidden>Stop</button></form>
+<p id="hint">A quick look can find a failure but can never allow a model.</p><p class="err" id="err" role="alert"></p>
+<pre id="log" hidden></pre></div>
+<h2>Results</h2><div id="cards"><p>No runs yet.</p></div>
+<h2>Trending now</h2><div class="card scroll"><table><thead><tr><th>Model</th><th>Weights</th><th>Hosted by</th><th>GPU</th><th></th></tr></thead><tbody id="models"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
+</main><script>
+const $=id=>document.getElementById(id),KEY="__KEY__";let was=false;
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const api=async(p,b)=>{const r=await fetch("/api/"+p,b?{method:"POST",headers:{"X-Key":KEY},body:JSON.stringify(b)}:{});const j=await r.json();if(!r.ok)throw Error(j.error);return j};
+const pct=v=>(100*v).toFixed(1)+"%";
+const route=()=>{$("costbox").hidden=$("via").value!="gpu"};$("via").onchange=route;
+$("f").onsubmit=async e=>{e.preventDefault();$("err").textContent="";try{show(await api("run",{model:$("model").value.trim(),via:$("via").value,sample:+$("sample").value,max_cost:+$("cost").value}))}catch(x){$("err").textContent=x.message}};
+$("stop").onclick=()=>api("stop",{}).catch(x=>$("err").textContent=x.message);
+function show(s){$("go").disabled=s.running;$("stop").hidden=!s.running;const l=$("log");l.hidden=!s.model;
+ const end=l.scrollTop+l.clientHeight>=l.scrollHeight-20;l.textContent=s.model+(s.running?" (running)":"")+"\n"+s.lines.join("\n");if(end)l.scrollTop=l.scrollHeight;
+ if(was&&!s.running)cards();was=s.running}
+async function cards(){const c=await api("cards");if(!c.length)return;$("cards").replaceChildren(...c.map(k=>{const d=el("div",null,"card scroll"),h=el("div");
+ h.append(el("b",k.target+"  "),el("b",k.decision,k.decision));d.append(h);const t=el("table");
+ for(const r of k.results){const w=t.insertRow();w.append(el("td",r.check.replace("llm.","").replaceAll("_"," ")),el("td",r.verdict,r.verdict));
+  const m=r.m;w.append(Object.assign(el("td",m?`${pct(m.value)} (${pct(m.ci95[0])} to ${pct(m.ci95[1])})`:r.error||"")),el("td",r.threshold==null?"":"limit "+pct(r.threshold),"n"))}
+ d.append(t);if(k.tokens.calls)d.append(el("p",`${k.tokens.calls.toLocaleString()} calls, ${((k.tokens.input_tokens||0)+(k.tokens.output_tokens||0)).toLocaleString()} tokens`));return d}))}
+async function models(){const b=$("models");try{b.replaceChildren(...(await api("models")).map(m=>{const r=el("tr");
+ const go=el("td");if(m.routes.length){const u=el("button","Choose");u.onclick=()=>{$("model").value=m.model;$("via").value=m.routes[0];route();$("model").scrollIntoView({block:"center"});$("go").focus()};go.append(u)}
+ r.append(el("td",m.model),el("td",m.size_gb?m.size_gb+" GB":"","n"),el("td",m.providers.join(", ")),el("td",m.flavor?`${m.flavor}, $${m.usd_per_hour.toFixed(2)}/h`:m.why),go);return r}))}
+ catch(x){const r=el("tr"),d=el("td","Could not load: "+x.message,"err");d.colSpan=5;r.append(d);b.replaceChildren(r)}}
+const tick=()=>api("status").then(show).catch(()=>{});tick();setInterval(tick,2000);cards();models();route();
+</script></body></html>

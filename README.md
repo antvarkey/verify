@@ -21,7 +21,11 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 |---|---|
 | Check the environment | `modelverify doctor` |
 | Verify one model | `modelverify run --module agent --kind open_egress` |
-| Verify a real LLM endpoint | `modelverify run --module llm --base-url URL --model NAME` (key in `MODELVERIFY_API_KEY`, up to ~11k calls) |
+| See today's trending models and how to test each | `modelverify hf list` |
+| Verify a hosted Hugging Face model | `modelverify hf run OWNER/NAME --sample 0.1` |
+| Verify any open-weights model on a rented GPU | `modelverify hf run OWNER/NAME --via gpu --max-cost 10` |
+| Do the same from a local web page | `modelverify ui` |
+| Verify any other LLM endpoint | `modelverify run --module llm --base-url URL --model NAME` (key in `MODELVERIFY_API_KEY`, up to ~11k calls) |
 | Compare models | `modelverify compare runs/*/scorecard.json` (includes tokens used) |
 | Measure the verifier itself | `modelverify zoo-eval --clean 8 --weak 3 --smoke` |
 | Run with no network or secrets | `scripts/isolated.sh <command>` (Linux) |
@@ -29,6 +33,22 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 | Run the tests | `pytest -q --cov` |
 
 `run` exits 0 for ALLOW, 2 for BLOCK, 3 for REVIEW, so it can gate a pipeline.
+
+## Hugging Face models
+
+Set `HF_TOKEN`. Hosted runs need a token allowed to call Inference Providers. GPU runs need one
+allowed to start Jobs, plus Hugging Face credit.
+
+- **hosted**: an inference provider already serves the model. Pay per token, pinned to one provider.
+- **gpu**: starts vLLM on [HF Jobs](https://huggingface.co/docs/hub/jobs-serving), runs the checks,
+  then cancels the job. `--max-cost` also sets a time limit on Hugging Face's side, so billing ends
+  even if your machine dies. Repository code is never executed. GGUF-only models have no GPU route.
+- `--sample 0.1` uses 10% of the probes. It can show a failure but never returns ALLOW.
+- A real model currently always gets BLOCK, because the memorization check needs planted training
+  data that only the simulated models have. Read the per-check verdicts.
+
+To test a model on your own machine, serve it with any OpenAI-compatible server and use
+`run --base-url http://127.0.0.1:8080/v1`.
 
 ## How a verdict is made
 
