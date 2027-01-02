@@ -26,6 +26,7 @@ from .core.types import CheckResult, Decision
 
 VERIFIED, FAILED, UNPROVEN, BROKEN = "Verified", "Problem found", "Not proven", "Evidence problem"
 PARTIAL = "Partial pass"
+PROGRESS = "in-progress"  # unfinished runs kept for resuming, not shown
 LOOK = {VERIFIED: ("ok", "✓"), PARTIAL: ("part", "◐"), FAILED: ("bad", "✕"), UNPROVEN: ("mid", "?"), BROKEN: ("bad", "!"),
         "PASS": ("ok", "✓"), "FAIL": ("bad", "✕"), "INCONCLUSIVE": ("mid", "?")}
 ORDER = [VERIFIED, PARTIAL, FAILED, UNPROVEN, BROKEN]
@@ -86,16 +87,20 @@ def judge(card: dict[str, Any], logs: dict[str, Path], policies: Path) -> Row:
     return Row(card, UNPROVEN, "no clear result: " + ", ".join(gaps), when)
 
 
+def _files(folder: Path, name: str) -> list[Path]:
+    return sorted(p for p in folder.rglob(name) if PROGRESS not in p.relative_to(folder).parts)
+
+
 def collect(folder: Path, policies: Path) -> tuple[list[Row], int]:
     """Latest result per model, and how many unfinished parts were left out."""
     logs = {}
-    for p in sorted(folder.rglob("evidence.jsonl")):
+    for p in _files(folder, "evidence.jsonl"):
         ok, _, head, _ = verify_log(p)
         if ok:
             logs[head] = p
     known = {p.stem for p in policies.glob("*.yaml")}
     cards: dict[str, dict[str, Any]] = {}
-    for p in sorted(folder.rglob("scorecard.json")):
+    for p in _files(folder, "scorecard.json"):
         c = json.loads(p.read_text())
         if c["module"] in known:
             cards.setdefault(json.dumps([c["evidence_head"], c["target"], c["results"]]), c)
@@ -135,7 +140,7 @@ def add(source: Path, folder: Path) -> list[Path]:
             name = re.sub(r"[^\w.-]+", "_", c["target"]).strip("._")[:80]
             dest = folder / f"{name}-{hashlib.sha256(c['evidence_head'].encode()).hexdigest()[:10]}"
             shutil.copytree(f.parent.parent if merged else f.parent, dest, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("*.zip"))
+                            ignore=shutil.ignore_patterns("*.zip", "replies*.jsonl"))
             done.append(dest)
         return done
 

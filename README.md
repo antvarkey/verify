@@ -58,12 +58,16 @@ allowed to start Jobs, plus Hugging Face credit.
 ## Free GPUs: Kaggle and Colab together
 
 Open [the notebook in Colab](https://colab.research.google.com/github/antvarkey/verify/blob/claude/affectionate-ritchie-jzeocv/notebooks/free_gpu.ipynb)
-and choose Run all. Colab runs half of the checks, starts the other half on Kaggle, waits and merges.
-Connecting Kaggle takes one secret, explained in the notebook; without it Colab does everything.
-Checks that Kaggle does not finish are run in Colab. The merge refuses halves that differ in
-model file, llama.cpp version, seed, sample size or policy, and blocks if a check is missing.
-Results are added to `modelverify/` in your Google Drive, where `dashboard.html` shows every model
-tested so far.
+list the models and choose Run all. They are tested one after another (`modelverify batch`): Colab
+runs half of the checks, starts the other half on Kaggle, waits and merges. Connecting Kaggle takes
+one secret, explained in the notebook; without it Colab does everything. Checks that Kaggle does not
+finish are run in Colab. The merge refuses halves that differ in model file, llama.cpp version,
+seed, sample size or policy, and blocks if a check is missing.
+
+Results and progress go to `modelverify/` in your Google Drive every two minutes. After a lost
+session, Run all with the same list skips finished models and checks and continues inside the check
+that was cut off. Replies are reused only for the same model file, engine version, prompt and seed,
+and the scorecard counts them as `resumed_calls`. `dashboard.html` shows every model tested so far.
 This route tests the compressed (GGUF) file, so its result is about that file and not the original.
 
 To test a model on your own machine, serve it with any OpenAI-compatible server and use

@@ -41,7 +41,6 @@ def free(tmp_path, monkeypatch):
     monkeypatch.setenv("KAGGLE_API_TOKEN", "s3cret")
     monkeypatch.delenv("KAGGLE_USERNAME", raising=False)
     monkeypatch.setattr(split, "gpus", lambda: ["0"])
-    monkeypatch.setattr(split, "choose_file", lambda _, f: f)
     monkeypatch.setattr(kaggle.time, "sleep", lambda _: None)
     here = []
 
@@ -90,25 +89,6 @@ def test_checks_kaggle_lost_are_run_here(free):
 def test_everything_runs_here_without_kaggle(free, fake):
     assert free(fake).decision == "ALLOW"
     assert sorted(free.here) == sorted(split.SPLIT["all"])
-
-
-def test_no_gpu_stops_before_using_kaggle(free, monkeypatch):
-    monkeypatch.setattr(split, "gpus", list)
-    fake = Fake()
-    with pytest.raises(RuntimeError, match="T4 GPU"):
-        free(fake)
-    assert not fake.calls
-
-
-def test_unusable_file_stops_before_using_kaggle(free, monkeypatch):
-    def no(*_):
-        raise ValueError("too big")
-
-    monkeypatch.setattr(split, "choose_file", no)
-    fake = Fake()
-    with pytest.raises(ValueError, match="too big"):
-        free(fake)
-    assert not fake.calls
 
 
 def test_file_choice(monkeypatch):

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from . import dashboard, doctor, hf, prereg, split, ui
+from . import batch, dashboard, doctor, hf, prereg, split, ui
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -74,7 +74,9 @@ def execute(target: Any, module: str, root: Path, seed: int, out_dir: str,
 
 def write_card(card: Scorecard, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    (out / "scorecard.json").write_text(json.dumps(card.to_dict(), indent=2) + "\n")
+    tmp = out / "scorecard.tmp"
+    tmp.write_text(json.dumps(card.to_dict(), indent=2) + "\n")
+    tmp.replace(out / "scorecard.json")  # progress is copied while this runs
     (out / "scorecard.md").write_text(markdown(card))
     print(markdown(card) + f"\nWritten to {out}", flush=True)
     return {"ALLOW": 0, "REVIEW": 3, "BLOCK": 2}[card.decision.value]
@@ -85,7 +87,7 @@ def endpoint(base_url: str, model: str, key: str, a: argparse.Namespace, *, work
     proxy = urlparse(os.environ.get("HTTPS_PROXY", "")).hostname
     hosts = [urlparse(base_url).hostname or "", *([proxy] if proxy else [])]
     chat = HTTPChat(base_url, model, key, timeout=a.timeout, max_total_tokens=a.max_total_tokens,
-                    reasoning=a.reasoning,
+                    reasoning=a.reasoning, replies=getattr(a, "replies", None),
                     omit=tuple(filter(None, a.omit.split(","))))
     notes = [f"reasoning {a.reasoning}"] * bool(a.reasoning) + [f"{a.sample:.0%} sample"] * (a.sample < 1)
     label = (name or model) + (f" ({', '.join(notes)})" if notes else "")
@@ -101,6 +103,8 @@ def require_free(a: argparse.Namespace, what: str) -> None:
 
 def cmd_run(a: argparse.Namespace, root: Path) -> int:
     only = a.checks.split(",") if a.checks else None
+    if a.replies:
+        a.replies.parent.mkdir(parents=True, exist_ok=True)
     if not a.base_url:
         return execute(build(a.module, a.kind, a.zoo_seed), a.module, root, a.seed, a.out, [], only)
     if a.module != "llm" or not a.model:
@@ -206,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--model")
     r.add_argument("--name", help="name on the scorecard (default: --model)")
     r.add_argument("--checks", help="run only these, comma separated; merge the parts later")
+    r.add_argument("--replies", type=Path, help="keep replies here and continue from them")
     g = sp.add_parser("gguf", help="verify a GGUF model on this machine's free GPUs")
     g.add_argument("repo")
     g.add_argument("file")
@@ -213,14 +218,16 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--sample", type=float, default=1.0)
     g.add_argument("--work", default="work", help="downloads")
     g.add_argument("--out", default="parts")
+    g.add_argument("--max-hours", type=float, default=0, help="stop and keep what there is")
     g.add_argument("--server", type=Path, help="use this llama-server, e.g. a CPU build")
-    fr = sp.add_parser("free", help="in Colab: start the Kaggle half too, wait, and merge")
-    fr.add_argument("repo")
-    fr.add_argument("file")
-    fr.add_argument("--ref", required=True, help="pushed commit that Kaggle should run")
-    fr.add_argument("--sample", type=float, default=1.0)
-    fr.add_argument("--work", default="work", help="downloads")
-    fr.add_argument("--out", default="parts")
+    ba = sp.add_parser("batch", help="in Colab: test a list of models with Kaggle's help, resumable")
+    ba.add_argument("models", nargs="+", help="owner/name, or owner/name/file.gguf")
+    ba.add_argument("--ref", required=True, help="pushed commit that Kaggle should run")
+    ba.add_argument("--mode", choices=list(batch.STAGES), default="auto",
+                    help="auto: 10%% first, then everything unless a check already failed")
+    ba.add_argument("--work", default="work", help="downloads")
+    ba.add_argument("--local", default="parts", help="working results on this machine")
+    ba.add_argument("--saved", default="results", help="dashboard and progress, e.g. on Drive")
     db = sp.add_parser("dashboard", help="one page showing every model tested so far")
     db.add_argument("folder", help="where results are kept; the page is written here")
     db.add_argument("--add", nargs="+", default=[], help="copy in these result folders or zips")
@@ -285,17 +292,20 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     if a.cmd == "gguf":
         zipped = split.run_parts(root, a.repo, a.file, split.SPLIT[a.part], work=Path(a.work).resolve(),
-                            out=Path(a.out).resolve(), sample=a.sample, server=a.server)
+                            out=Path(a.out).resolve(), sample=a.sample, server=a.server, hours=a.max_hours)
         print(f"results: {zipped}")
         return 0
-    if a.cmd == "free":
-        out = Path(a.out).resolve()
+    if a.cmd == "batch":
         try:
-            card = split.run_free(root, a.repo, a.file, ref=a.ref, work=Path(a.work).resolve(),
-                                  out=out, sample=a.sample)
-        except (RuntimeError, ValueError) as e:
+            done = batch.run(root, a.models, ref=a.ref, mode=a.mode, work=Path(a.work).resolve(),
+                             local=Path(a.local).resolve(), saved=Path(a.saved).resolve(),
+                             write_card=write_card)
+        except RuntimeError as e:
             raise SystemExit(f"stopped: {e}") from e
-        return write_card(card, out / "merged")
+        print("\nSummary")
+        for m, what in done.items():
+            print(f"- {m}: {what}")
+        return int(any("run done" not in w for w in done.values()))
     if a.cmd == "dashboard":
         try:
             for src in a.add:

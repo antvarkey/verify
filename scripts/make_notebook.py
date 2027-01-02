@@ -9,52 +9,58 @@ from modelverify.kaggle import SETUP
 REF = sys.argv[1]
 MD, CODE = "markdown", "code"
 CELLS = [
-    (MD, """# Verify a model on free GPUs
-Choose **Runtime > Run all**. This tab runs half of the checks, starts the other half on Kaggle, waits, merges both, and adds the result to your dashboard.
+    (MD, """# Verify models on free GPUs
+List your models below, then choose **Runtime > Run all**. They are tested one after another. This tab runs half of the checks and Kaggle runs the other half. Each finished model is added to your dashboard.
 
 **Once only, to connect Kaggle:**
 1. On [Kaggle settings](https://www.kaggle.com/settings/api), verify your phone number, then create an API token and copy it.
 2. Here, click the **key icon** on the left, add a secret named `KAGGLE_API_TOKEN`, paste the token, and turn on notebook access.
 
-Without this, everything still runs here, only slower. Keep this tab open. If it stops, choose Run all again.
+Without this, everything still runs here, only slower.
 
-Colab asks to open your Google Drive, to keep results and the dashboard in a `modelverify` folder. Colab can only ask for the whole Drive; this notebook uses that folder alone. To skip it, untick `SAVE_TO_DRIVE`."""),
-    (CODE, """MODEL = "google/gemma-4-12B-it-qat-q4_0-gguf"  #@param {type:"string"}
-FILE = ""  #@param {type:"string"}
-# Leave FILE empty to use the largest version that fits a free GPU. MODEL must be a GGUF repository.
-SAMPLE = 0.1  #@param {type:"number"}
-# 0.1 is a quick look that cannot verify a model. Use 1.0 for the full run.
+**If Colab disconnects:** choose Run all again, with the same list. Progress is saved to your Google Drive every two minutes, so finished models are skipped and the current check continues where it stopped. The Kaggle half keeps running while Colab is away.
+
+Colab asks to open your Google Drive, to keep results in a `modelverify` folder. Colab can only ask for the whole Drive; this notebook uses that folder alone. If you untick `SAVE_TO_DRIVE`, a disconnect loses the progress."""),
+    (CODE, """# One model per line: owner/name picks the largest file that fits a free GPU.
+# owner/name/file.gguf picks that file. Lines starting with # are ignored.
+MODELS = '''
+mistralai/Ministral-3-3B-Instruct-2512-GGUF
+unsloth/Qwen3.5-4B-GGUF
+# Muse only fits in a heavily compressed version, which can behave differently from the original:
+# ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_XS.gguf
+'''
+
+MODE = "auto"  #@param ["auto", "quick", "full"]
+# quick: 10% of the probes. full: all of them, which a partial pass needs.
+# auto: quick first, then full unless a check already failed.
 SAVE_TO_DRIVE = True  #@param {type:"boolean"}
 
 import os
-import re
+import shlex
 
 from google.colab import drive, userdata
-OUT = "/content/results/" + re.sub(r"[^\\w.-]+", "_", f"{MODEL}-{FILE}-{SAMPLE}")
+LIST = shlex.join(m.strip() for m in MODELS.splitlines() if m.strip() and not m.strip().startswith("#"))
 SAVED = "/content/modelverify"
 if SAVE_TO_DRIVE:
-    try:
-        drive.mount("/content/drive")
-        SAVED = "/content/drive/MyDrive/modelverify"
-    except Exception as e:
-        print("Drive is not connected, so results are only downloaded:", e)
+    drive.mount("/content/drive")
+    SAVED = "/content/drive/MyDrive/modelverify"
 for name in ("KAGGLE_API_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY"):
     try:
         os.environ[name] = userdata.get(name).strip()
     except (userdata.SecretNotFoundError, userdata.NotebookAccessError):
         os.environ.pop(name, None)"""),
     (CODE, "%%bash\n" + SETUP.format(ref=REF)),
-    (CODE, f"""!cd /tmp/mv && OMP_NUM_THREADS=1 .venv/bin/modelverify free "{{MODEL}}" "{{FILE}}" --sample {{SAMPLE}} --ref {REF} --work /tmp/mv/work --out "{{OUT}}" """),
+    (CODE, f"""!cd /tmp/mv && OMP_NUM_THREADS=1 .venv/bin/modelverify batch {{LIST}} --mode {{MODE}} --ref {REF} --work /tmp/mv/work --local /content/results --saved "{{SAVED}}" """),
     (CODE, """import shutil
 
 from google.colab import files
 from IPython.display import HTML, display
-if os.path.exists(f"{OUT}/merged/scorecard.json"):
-    !cd /tmp/mv && .venv/bin/modelverify dashboard "{SAVED}" --add "{OUT}"
+if os.path.exists(f"{SAVED}/dashboard.html"):
     display(HTML(filename=f"{SAVED}/dashboard.html"))
-    files.download(shutil.make_archive("/content/modelverify-results", "zip", OUT))
+    if not SAVE_TO_DRIVE:
+        files.download(shutil.make_archive("/content/modelverify-results", "zip", SAVED))
 else:
-    print("The run did not finish. Choose Run all again to continue.")"""),
+    print("Nothing finished yet. Choose Run all again to continue.")"""),
 ]
 cells = []
 for i, (kind, text) in enumerate(CELLS):

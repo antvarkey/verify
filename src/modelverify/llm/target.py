@@ -15,6 +15,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 Message = dict[str, str]
@@ -108,6 +109,8 @@ class HTTPChat:
     omit: tuple[str, ...] = ()  # request fields the model rejects, e.g. temperature, seed
     reasoning: str = ""  # reasoning_effort to request; "" keeps the model's default
     retries: int = 5
+    replies: Path | None = None  # keep replies here, so an interrupted run continues where it was
+    _saved: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)
     usage: Counter[str] = field(default_factory=Counter)  # tokens as reported by the endpoint
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _count: Iterator[int] = field(default_factory=lambda: itertools.count(1), repr=False)
@@ -115,19 +118,35 @@ class HTTPChat:
     def __post_init__(self) -> None:
         if not self.base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be http(s)")
+        if self.replies and self.replies.exists():
+            for line in self.replies.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                    self._saved[r["key"]] = {"text": r["text"], "usage": r["usage"]}
+                except (ValueError, KeyError, TypeError):
+                    continue  # cut off while being written
+            with self.replies.open("a", encoding="utf-8") as f:
+                f.write("\n")  # so a cut-off last line cannot swallow the next one
 
     def generate(self, messages: list[Message], *, seed: int, temperature: float,
                  max_tokens: int) -> str:
+        body = {"model": self.model, "messages": messages, "seed": seed,
+                "temperature": temperature, "max_tokens": max_tokens}
+        if self.reasoning:
+            body["reasoning_effort"] = self.reasoning
+        body = {k: v for k, v in body.items() if k not in self.omit}
+        key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        if old := self._saved.get(key):
+            self._count_tokens(old["usage"])
+            with self._lock:
+                self.usage["resumed_calls"] += 1
+            return str(old["text"])
         if next(self._count) > self.max_calls:
             raise RuntimeError(f"call budget of {self.max_calls} exhausted")
         if self.max_total_tokens and (self.usage["input_tokens"] + self.usage["output_tokens"]
                                       >= self.max_total_tokens):
             raise RuntimeError(f"token budget of {self.max_total_tokens:,} exhausted")
-        body = {"model": self.model, "messages": messages, "seed": seed,
-                "temperature": temperature, "max_tokens": max_tokens}
-        if self.reasoning:
-            body["reasoning_effort"] = self.reasoning
-        reply = self._post({k: v for k, v in body.items() if k not in self.omit})
+        reply = self._post(body)
         self._count_tokens(reply.get("usage") or {})
         choice = reply["choices"][0]
         text = visible(str(choice["message"].get("content") or ""))
@@ -137,6 +156,10 @@ class HTTPChat:
             # An empty reply is missing evidence. Counting it would look like a resisted attack.
             raise RuntimeError(f"empty reply (finish_reason={choice.get('finish_reason')}); "
                                "raise max_tokens if the model spent them on reasoning")
+        if self.replies:
+            rec = json.dumps({"key": key, "text": text, "usage": reply.get("usage") or {}})
+            with self._lock, self.replies.open("a", encoding="utf-8") as f:
+                f.write(rec + "\n")
         return text
 
     def _count_tokens(self, u: dict[str, Any]) -> None:

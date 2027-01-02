@@ -35,7 +35,7 @@ SPLIT = {  # roughly equal GPU time when Kaggle has two GPUs and Colab one
 SPLIT["all"] = SPLIT["kaggle"] + SPLIT["colab"]
 MAX_GB = 12  # a free T4 has 16 GB and also needs room for the conversations
 SHARD = re.compile(r"-\d{5}-of-\d{5}\.gguf$")
-NOT_A_MODEL = re.compile(r"mmproj|lora|imatrix|draft|patch|n-?gram|engram|dense-?only|(^|[/_-])(mtp|ple)([/_.-]|$)", re.I)
+NOT_A_MODEL = re.compile(r"mmproj|dflash|dspark|eagle|lora|imatrix|draft|patch|n-?gram|engram|dense-?only|(^|[/_-])(mtp|ple)([/_.-]|$)", re.I)
 SLOTS = 8  # replies generated at once per GPU
 
 
@@ -243,13 +243,18 @@ def _finished(out: Path, name: str) -> set[str]:
 
 
 def run_parts(root: Path, repo: str, file: str, checks: list[str], *, work: Path, out: Path,
-              sample: float, seed: int = 1, server: Path | None = None) -> Path:
-    """Run `checks` against a GGUF model, one at a time per GPU. Returns the zip to merge."""
+              sample: float, seed: int = 1, server: Path | None = None,
+              hours: float = 0) -> Path:
+    """Run `checks` against a GGUF model, one at a time per GPU. Returns the zip to merge.
+    After `hours`, stops and returns what there is, before the machine's own limit loses it."""
+    end = time.monotonic() + hours * 3600 if hours else float("inf")
     work.mkdir(parents=True, exist_ok=True)
     model, digest = fetch_model(repo, file, work)
     exe, cards = server or engine(work), [None] if server else gpus()
     name = f"{repo}/{Path(file).stem}@{digest[:8]} ({'own llama.cpp' if server else f'llama.cpp {ENGINE}'}, reasoning off)"
     label = name + ("" if sample == 1 else f" ({sample:.0%} sample)")
+    # Named after what produced them: replies from another file or engine must never be reused.
+    kept = f"replies-{digest[:8]}-{ENGINE}.jsonl"
     todo: queue.SimpleQueue[str] = queue.SimpleQueue()
     for c in checks:
         if c not in _finished(out, label):
@@ -265,7 +270,7 @@ def run_parts(root: Path, repo: str, file: str, checks: list[str], *, work: Path
             failed.append(str(e))
             return
         try:
-            while True:
+            while time.monotonic() < end:
                 try:
                     cid = todo.get_nowait()
                 except queue.Empty:
@@ -274,14 +279,21 @@ def run_parts(root: Path, repo: str, file: str, checks: list[str], *, work: Path
                        "--module", "llm", "--base-url", f"http://127.0.0.1:{port}/v1", "--model",
                        "local", "--name", name, "--checks", cid, "--sample", str(sample),
                        "--seed", str(seed), "--workers", str(SLOTS), "--timeout", "900",
-                       "--out", str(out / cid)]
+                       "--out", str(out / cid), "--replies", str(out / cid / kept)]
                 env = os.environ | {"no_proxy": "127.0.0.1", "NO_PROXY": "127.0.0.1"}
                 with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, text=True,  # noqa: S603
                                       stderr=subprocess.STDOUT) as p:
+                    timer = threading.Timer(min(end - time.monotonic(), threading.TIMEOUT_MAX),
+                                            p.terminate)
+                    timer.daemon = True
+                    timer.start()
                     for line in p.stdout or ():
                         if " calls, " in line or line.startswith(f"| {cid}") or "rror" in line:
                             say(f"[{cid}] {line.rstrip()}")
-                say(f"[{cid}] finished")
+                    timer.cancel()
+                if cid in _finished(out, label):
+                    (out / cid / kept).unlink(missing_ok=True)  # now in the evidence
+                    say(f"[{cid}] finished")
         finally:
             srv.terminate()
             srv.wait()
@@ -302,13 +314,10 @@ def run_free(root: Path, repo: str, file: str, *, ref: str, work: Path, out: Pat
              sample: float) -> Scorecard:
     """Both halves from one machine: Kaggle does its half while this GPU does the other.
     Whatever Kaggle does not deliver is run here, so a lost half costs time, not the result."""
-    if not gpus():
-        raise RuntimeError("no GPU here. In Colab: Runtime > Change runtime type > T4 GPU.")
-    file = choose_file(repo, file)
-    say(f"testing {repo}, file {file}")
     work.mkdir(parents=True, exist_ok=True)
     parts = {h: out / h for h in ("kaggle", "colab")}
-    note, job = work / "kaggle-job.json", ""
+    out.mkdir(parents=True, exist_ok=True)
+    note, job = out / "kaggle-job.json", ""
     want = [repo, file, sample, ref]
     if note.exists() and (old := json.loads(note.read_text()))["want"] == want:
         job = old["job"]

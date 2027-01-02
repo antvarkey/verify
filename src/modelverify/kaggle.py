@@ -53,7 +53,7 @@ def script(repo: str, file: str, sample: float, ref: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{40,64}", ref):
         raise ValueError(f"not a full commit id: {ref!r}")
     cmd = [".venv/bin/modelverify", "gguf", repo, file, "--part", "kaggle", "--sample", str(sample),
-           "--work", "/tmp/mv/work", "--out", "/kaggle/working/kaggle"]  # noqa: S108 (on Kaggle)
+           "--work", "/tmp/mv/work", "--out", "/kaggle/working/kaggle", "--max-hours", "10"]  # noqa: S108 (on Kaggle)
     return (f"import os, subprocess\nsubprocess.run(['bash', '-c', {SETUP.format(ref=ref)!r}], check=True)\n"
             f"subprocess.run({cmd!r}, cwd='/tmp/mv', check=True, "
             "env=os.environ | {'OMP_NUM_THREADS': '1'})\n")
