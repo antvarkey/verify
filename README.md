@@ -55,6 +55,13 @@ allowed to start Jobs, plus Hugging Face credit.
 - A real model currently always gets BLOCK, because the memorization check needs planted training
   data that only the simulated models have. Read the per-check verdicts.
 
+## Free GPUs: Kaggle alone, unattended
+
+Import [`notebooks/kaggle.ipynb`](notebooks/kaggle.ipynb) in Kaggle and choose Save & Run All. It runs
+on Kaggle's side with the browser closed, tests a list of models on both GPUs, stops and saves before
+the 12-hour limit, and can continue from its own earlier output. Phone alerts through ntfy.sh are
+optional and send only model names and outcomes.
+
 ## Free GPUs: Kaggle and Colab together
 
 Open [the notebook in Colab](https://colab.research.google.com/github/antvarkey/verify/blob/claude/affectionate-ritchie-jzeocv/notebooks/free_gpu.ipynb)

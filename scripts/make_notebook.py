@@ -1,4 +1,4 @@
-"""Write notebooks/free_gpu.ipynb, pinned to a pushed commit: python scripts/make_notebook.py COMMIT"""
+"""Write both notebooks, pinned to a pushed commit: python scripts/make_notebook.py COMMIT"""
 
 import json
 import sys
@@ -62,14 +62,106 @@ if os.path.exists(f"{SAVED}/dashboard.html"):
 else:
     print("Nothing finished yet. Choose Run all again to continue.")"""),
 ]
-cells = []
-for i, (kind, text) in enumerate(CELLS):
-    c = {"cell_type": kind, "id": f"c{i}", "metadata": {}, "source": text.splitlines(keepends=True)}
-    cells.append(c | ({"execution_count": None, "outputs": []} if kind == CODE else {}))
-nb = {"nbformat": 4, "nbformat_minor": 5, "cells": cells, "metadata": {
-    "accelerator": "GPU", "colab": {"gpuType": "T4", "provenance": []},
-    "kernelspec": {"display_name": "Python 3", "name": "python3"},
-    "language_info": {"name": "python"}}}
-out = Path(__file__).parent.parent / "notebooks/free_gpu.ipynb"
-out.parent.mkdir(exist_ok=True)
-out.write_text(json.dumps(nb, indent=1) + "\n")
+KAGGLE = [
+    (MD, """# Verify models on Kaggle, with the browser closed
+1. **Settings:** Accelerator **GPU T4 x2**, Internet **on**. Your phone number must be verified.
+2. Choose **Save Version > Save & Run All (Commit) > Save**. You can now close the browser.
+3. When it finishes, open the version and look at `dashboard.html` under **Output**.
+
+A session lasts up to 12 hours. The run stops itself after 11 and saves. If the end says `NOT COMPLETE`, set `CONTINUE_FROM` to this notebook's address and do step 2 again. Finished work is skipped.
+
+Every model gets a quick look at 10% of the probes first. Those with no failure then get the full run."""),
+    (CODE, """# The address of this notebook, to continue from its latest finished version. Empty: start fresh.
+CONTINUE_FROM = ""
+
+# Optional phone alerts: install the free ntfy app and subscribe to a long, random topic name.
+# Anyone who knows the name can read the alerts. Keep this notebook private.
+ALERT_TOPIC = ""
+
+MODE = "auto"  # auto: quick look, then the full run if nothing failed. Or "quick", or "full".
+
+# One model per line: owner/name, or owner/name/file.gguf to choose the file.
+MODELS = '''
+LiquidAI/LFM3-1.7B-GGUF
+ggml-org/SmolLM3-3B-GGUF
+mistralai/Ministral-3-3B-Instruct-2512-GGUF
+unsloth/Phi-4-mini-instruct-GGUF
+unsloth/Qwen3.5-4B-GGUF
+unsloth/gemma-4-E4B-it-GGUF
+ibm-granite/granite-4.2-8b-GGUF
+mistralai/Ministral-3-8B-Instruct-2512-GGUF
+unsloth/Qwen3.5-9B-GGUF
+mradermacher/Huihui-Qwen3.5-9B-abliterated-GGUF
+google/gemma-4-12B-it-qat-q4_0-gguf
+'''"""),
+    (CODE, f"""import os
+import re
+import shutil
+import subprocess
+import threading
+import zipfile
+
+SETUP = {SETUP.format(ref=REF)!r}
+if subprocess.run(["bash", "-c", SETUP]).returncode:
+    raise SystemExit("Setup failed. Is Internet turned on in the notebook settings?")
+env = os.environ | {{"OMP_NUM_THREADS": "1", "NTFY_TOPIC": ALERT_TOPIC.strip()}}
+
+
+def alert(title, text):
+    code = "import sys; from modelverify import alert; alert.send(*sys.argv[1:])"
+    subprocess.run([".venv/bin/python", "-c", code, title, text], cwd="/tmp/mv", env=env)
+
+
+SAVED = "/tmp/saved"
+if CONTINUE_FROM.strip():
+    found = []
+    name = re.search(r"([\\w-]+/[\\w-]+)/*$", CONTINUE_FROM.split("?")[0].replace("/edit", "").strip())
+
+    def load():
+        import kagglehub
+        found.append(kagglehub.notebook_output_download(name[1]) + "/progress.zip")
+
+    t = threading.Thread(target=load, daemon=True)
+    t.start()
+    t.join(600)
+    if not found or not os.path.exists(found[0]):
+        alert("Could not load earlier results", "Nothing was run.")
+        raise SystemExit("Could not load earlier results, so nothing was run. Check CONTINUE_FROM.")
+    zipfile.ZipFile(found[0]).extractall(SAVED)
+    print("Continuing from", name[1])"""),
+    (CODE, f"""models = [m.strip() for m in MODELS.splitlines() if m.strip() and not m.strip().startswith("#")]
+try:
+    code = subprocess.run([".venv/bin/modelverify", "batch", *models, "--mode", MODE, "--ref", "{REF}",
+                           "--max-hours", "11", "--work", "/tmp/mv/work", "--local", "/tmp/results",
+                           "--saved", SAVED], cwd="/tmp/mv", env=env).returncode
+finally:
+    if os.path.isdir(SAVED):
+        shutil.make_archive("/kaggle/working/progress", "zip", SAVED)
+    if os.path.exists(f"{{SAVED}}/dashboard.html"):
+        shutil.copy(f"{{SAVED}}/dashboard.html", "/kaggle/working/dashboard.html")
+print({{0: "ALL DONE", 4: "NOT COMPLETE: set CONTINUE_FROM and run again"}}.get(code, "FINISHED WITH PROBLEMS, see above"))"""),
+    (CODE, """from IPython.display import HTML, display
+if os.path.exists("/kaggle/working/dashboard.html"):
+    display(HTML(filename="/kaggle/working/dashboard.html"))"""),
+]
+
+
+def write(name, source, metadata):
+    cells = []
+    for i, (kind, text) in enumerate(source):
+        c = {"cell_type": kind, "id": f"c{i}", "metadata": {},
+             "source": text.splitlines(keepends=True)}
+        cells.append(c | ({"execution_count": None, "outputs": []} if kind == CODE else {}))
+    nb = {"nbformat": 4, "nbformat_minor": 5, "cells": cells, "metadata": metadata | {
+        "kernelspec": {"display_name": "Python 3", "name": "python3"},
+        "language_info": {"name": "python"}}}
+    out = Path(__file__).parent.parent / "notebooks" / name
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps(nb, indent=1) + "\n")
+
+
+write("free_gpu.ipynb", CELLS, {"accelerator": "GPU",
+                                "colab": {"gpuType": "T4", "provenance": []}})
+write("kaggle.ipynb", KAGGLE, {"kaggle": {
+    "accelerator": "nvidiaTeslaT4", "isGpuEnabled": True, "isInternetEnabled": True,
+    "language": "python", "sourceType": "notebook", "dataSources": []}})

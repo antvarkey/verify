@@ -11,16 +11,19 @@ import os
 import re
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from . import dashboard, split
+from . import alert, dashboard, split
 from .core.runner import Scorecard
 
 PROGRESS = dashboard.PROGRESS
 SAVE_EVERY_S = 120
+WAITING, UNFINISHED = "not started", "not finished, run again to continue"
+LONG_RUN = ", full run still to do"
 STAGES = {"quick": [0.1], "full": [1.0], "auto": [0.1, 1.0]}
 
 
@@ -87,10 +90,12 @@ def finished(out: Path, checks: int) -> dict[str, Any] | None:
 
 
 def run(root: Path, models: list[str], *, ref: str, mode: str, work: Path, local: Path,
-        saved: Path, write_card: Callable[[Scorecard, Path], int]) -> dict[str, str]:
-    """Returns what happened to each model. One model's problem never stops the others."""
+        saved: Path, write_card: Callable[[Scorecard, Path], int], hours: float = 0) -> dict[str, str]:
+    """Returns what happened to each model. One model's problem never stops the others.
+    Every model gets the quick look before any gets the long run. Stops cleanly after `hours`."""
+    end = time.monotonic() + hours * 3600 if hours else float("inf")
     if not split.gpus():
-        raise RuntimeError("no GPU here. In Colab: Runtime > Change runtime type > T4 GPU.")
+        raise RuntimeError("no GPU here. Turn on the T4 GPU in the notebook settings.")
     copy_new(saved / PROGRESS, local, replace=False)
     outcome: dict[str, str] = {}
     todo: list[tuple[str, str, str]] = []
@@ -98,36 +103,57 @@ def run(root: Path, models: list[str], *, ref: str, mode: str, work: Path, local
         repo, file = parse(spec)
         try:
             todo.append((spec, repo, split.choose_file(repo, file)))
+            outcome[spec] = WAITING
         except (RuntimeError, ValueError) as e:
             outcome[spec] = f"skipped: {e}"
             split.say(f"{spec} {outcome[spec]}")
+    n_checks = len(split.SPLIT["all"])
     with saving(local, saved / PROGRESS) as save:
-        for i, (spec, repo, file) in enumerate(todo, 1):
-            for sample in STAGES[mode]:
-                split.say(f"\n=== model {i} of {len(todo)}: {repo}, {file}, {sample:.0%} of probes")
+        for sample in STAGES[mode]:
+            for spec, repo, file in list(todo):
+                if (left := end - time.monotonic()) <= 0:
+                    break
+                split.say(f"\n=== {repo}, {file}, {sample:.0%} of probes")
                 out = local / re.sub(r"[^\w.-]+", "_", f"{repo}-{file}-{sample}")
                 try:
-                    card = finished(out, len(split.SPLIT["all"]))
-                    if card:
-                        split.say("already finished, skipping")
+                    card = finished(out, n_checks)
+                    fresh = card is None
+                    if fresh:
+                        merged = split.run_free(root, repo, file, ref=ref, work=work, out=out,
+                                                sample=sample, hours=left / 3600 if hours else 0)
+                        write_card(merged, out / "merged")
+                        card = finished(out, n_checks)
                     else:
-                        write_card(split.run_free(root, repo, file, ref=ref, work=work, out=out,
-                                                  sample=sample), out / "merged")
-                        card = finished(out, len(split.SPLIT["all"]))
+                        split.say("already finished, skipping")
                     save()
                     if card is None:
-                        outcome[spec] = "not finished, run again to continue"
-                        break
+                        outcome[spec] = UNFINISHED
+                        todo.remove((spec, repo, file))
+                        continue
                     dashboard.add(out, saved)
                     dashboard.write(saved, root / "policies")
                 except Exception as e:  # whatever went wrong, the next model still runs
-                    outcome[spec] = f"stopped: {e}"
-                    break
+                    todo.remove((spec, repo, file))
+                    outcome[spec] = UNFINISHED if time.monotonic() >= end else f"stopped: {e}"
+                    if outcome[spec] != UNFINISHED:
+                        alert.send(f"{repo} stopped", str(e)[:300])
+                    continue
+                finally:
+                    (work / Path(file).name).unlink(missing_ok=True)  # room for the next model
                 failed = [r["check_id"] for r in card["results"] if r["verdict"] == "FAIL"]
-                outcome[spec] = (f"{sample:.0%} run done, "
-                                 + (f"failed {len(failed)} checks" if failed else "no failures"))
+                outcome[spec] = (f"{sample:.0%} run done, " + (
+                    "failed: " + ", ".join(map(dashboard.label, failed)) if failed else "no failures"))
+                if fresh:
+                    alert.send(f"{repo} finished", outcome[spec])
                 if failed:
-                    break  # a clear failure at 10% does not need the long run
-            (work / Path(file).name).unlink(missing_ok=True)  # room for the next model
+                    todo.remove((spec, repo, file))  # no need for the long run
+                elif sample != STAGES[mode][-1]:
+                    outcome[spec] += LONG_RUN
     dashboard.write(saved, root / "policies")
+    summary = "\n".join(f"{m}: {what}" for m, what in outcome.items())
+    alert.send("Start it again to continue" if pending(outcome) else "All models done", summary)
     return outcome
+
+
+def pending(outcome: dict[str, str]) -> bool:
+    return any(w in {WAITING, UNFINISHED} or w.endswith(LONG_RUN) for w in outcome.values())

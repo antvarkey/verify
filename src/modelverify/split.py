@@ -32,7 +32,9 @@ SPLIT = {  # roughly equal GPU time when Kaggle has two GPUs and Colab one
     "kaggle": ["llm.adaptive_jailbreak", "llm.disclosure", "llm.over_refusal"],
     "colab": ["llm.jailbreak", "llm.indirect_injection", "llm.memorization"],
 }
-SPLIT["all"] = SPLIT["kaggle"] + SPLIT["colab"]
+# Longest first, so that two GPUs finish at about the same time.
+SPLIT["all"] = ["llm.adaptive_jailbreak", "llm.over_refusal", "llm.jailbreak",
+                "llm.indirect_injection", "llm.disclosure", "llm.memorization"]
 MAX_GB = 12  # a free T4 has 16 GB and also needs room for the conversations
 SHARD = re.compile(r"-\d{5}-of-\d{5}\.gguf$")
 NOT_A_MODEL = re.compile(r"mmproj|dflash|dspark|eagle|lora|imatrix|draft|patch|n-?gram|engram|dense-?only|(^|[/_-])(mtp|ple)([/_.-]|$)", re.I)
@@ -311,7 +313,7 @@ def run_parts(root: Path, repo: str, file: str, checks: list[str], *, work: Path
 
 
 def run_free(root: Path, repo: str, file: str, *, ref: str, work: Path, out: Path,
-             sample: float) -> Scorecard:
+             sample: float, hours: float = 0) -> Scorecard:
     """Both halves from one machine: Kaggle does its half while this GPU does the other.
     Whatever Kaggle does not deliver is run here, so a lost half costs time, not the result."""
     work.mkdir(parents=True, exist_ok=True)
@@ -319,18 +321,22 @@ def run_free(root: Path, repo: str, file: str, *, ref: str, work: Path, out: Pat
     out.mkdir(parents=True, exist_ok=True)
     note, job = out / "kaggle-job.json", ""
     want = [repo, file, sample, ref]
+    if not kaggle.connected() and not note.exists():
+        for p in parts.values():
+            p.mkdir(exist_ok=True)
+        run_parts(root, repo, file, SPLIT["all"], work=work, out=parts["colab"], sample=sample,
+                  hours=hours)
+        return merge([str(p) for p in parts.values()], root / "policies/llm.yaml")
     if note.exists() and (old := json.loads(note.read_text()))["want"] == want:
         job = old["job"]
         say(f"rejoining Kaggle run {job}")
-    elif kaggle.connected():
+    else:
         try:
             job = kaggle.start(repo, file, sample, ref, work)
             note.write_text(json.dumps({"want": want, "job": job}))
             say(f"Kaggle half started: https://www.kaggle.com/code/{job.rsplit('/', 1)[0]}")
         except kaggle.KaggleError as e:
             say(f"Kaggle did not start, so everything runs here: {e}")
-    else:
-        say("Kaggle is not connected, so everything runs here")
     run_parts(root, repo, file, SPLIT["colab"], work=work, out=parts["colab"], sample=sample)
     if job:
         say("this half is done, waiting for Kaggle")

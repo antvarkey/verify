@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
-from . import batch, dashboard, doctor, hf, prereg, split, ui
+from . import alert, batch, dashboard, doctor, hf, prereg, split, ui
 from .core.evidence import EvidenceStore, verify_log
 from .core.policy import load_policy
 from .core.runner import Scorecard, run_verification
@@ -225,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     ba.add_argument("--ref", required=True, help="pushed commit that Kaggle should run")
     ba.add_argument("--mode", choices=list(batch.STAGES), default="auto",
                     help="auto: 10%% first, then everything unless a check already failed")
+    ba.add_argument("--max-hours", type=float, default=0, help="stop and save before this")
     ba.add_argument("--work", default="work", help="downloads")
     ba.add_argument("--local", default="parts", help="working results on this machine")
     ba.add_argument("--saved", default="results", help="dashboard and progress, e.g. on Drive")
@@ -299,12 +300,16 @@ def main(argv: list[str] | None = None) -> int:
         try:
             done = batch.run(root, a.models, ref=a.ref, mode=a.mode, work=Path(a.work).resolve(),
                              local=Path(a.local).resolve(), saved=Path(a.saved).resolve(),
-                             write_card=write_card)
+                             write_card=write_card, hours=a.max_hours)
         except RuntimeError as e:
+            alert.send("Run did not start", str(e))
             raise SystemExit(f"stopped: {e}") from e
         print("\nSummary")
         for m, what in done.items():
             print(f"- {m}: {what}")
+        if batch.pending(done):
+            print("\nNOT COMPLETE: start it again to continue")
+            return 4
         return int(any("run done" not in w for w in done.values()))
     if a.cmd == "dashboard":
         try:

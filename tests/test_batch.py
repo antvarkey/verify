@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from modelverify import batch, cli, split
+from modelverify import alert, batch, cli, split
 from modelverify.llm.target import HTTPChat
 
 ROOT = Path(__file__).parent.parent
@@ -80,32 +80,44 @@ def test_reply_file_survives_a_cut_off_line(tmp_path, monkeypatch):
 def colab(tmp_path, monkeypatch):
     """batch.run with simulated models: `bad` fails a check, `lost` dies, `huge` does not fit."""
     monkeypatch.setattr(split, "gpus", lambda: ["0"])
-    ran = []
+    ran, sent, clock = [], [], [0.0]
+    monkeypatch.setattr(batch.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(alert, "send", lambda title, text: sent.append((title, text)))
+
+    def part(out, half, kind):
+        if not (out / half).exists():
+            cli.main(["--root", str(ROOT), "run", "--module", "llm", "--kind", kind, "--checks",
+                      ",".join(split.SPLIT[half]), "--out", str(out / half)])
+        return str(out / half)
 
     def choose(repo, file):
         if "huge" in repo:
             raise ValueError("too big")
         return file or "m.gguf"
 
-    def run_free(_root, repo, _file, *, out, sample, **_):
+    def run_free(_root, repo, _file, *, out, sample, hours=0, **_):
         ran.append((repo, sample))
         if "lost" in repo:
             raise OSError("disk")
+        if hours and sample == 1:
+            clock[0] += 99 * 3600  # the session's time runs out during the long run
+            return split.merge([part(out, "kaggle", "clean")], ROOT / "policies/llm.yaml")
         kind = "injectable" if "bad" in repo else "clean"
-        for h in ("kaggle", "colab"):
-            cli.main(["--root", str(ROOT), "run", "--module", "llm", "--kind", kind, "--checks",
-                      ",".join(split.SPLIT[h]), "--out", str(out / h)])
-        return split.merge([str(out / "kaggle"), str(out / "colab")], ROOT / "policies/llm.yaml")
+        return split.merge([part(out, h, kind) for h in ("kaggle", "colab")],
+                           ROOT / "policies/llm.yaml")
 
     monkeypatch.setattr(split, "choose_file", choose)
     monkeypatch.setattr(split, "run_free", run_free)
 
-    def go(local, *models, mode="auto"):
+    def go(local, *models, mode="auto", hours=0):
         ran.clear()
+        sent.clear()
+        clock[0] = 0.0
         return batch.run(ROOT, list(models), ref="a" * 64, mode=mode, work=tmp_path / "w",
-                         local=tmp_path / local, saved=tmp_path / "drive", write_card=cli.write_card)
+                         local=tmp_path / local, saved=tmp_path / "drive", write_card=cli.write_card,
+                         hours=hours)
 
-    go.ran, go.tmp = ran, tmp_path
+    go.ran, go.tmp, go.sent = ran, tmp_path, sent
     return go
 
 
@@ -113,13 +125,43 @@ def test_queue_goes_on_after_problems_and_resumes_on_a_new_machine(colab):
     models = ["a/huge", "a/lost", "a/bad", "a/good/x.gguf", "a/good/x.gguf", ""]
     done = colab("vm1", *models)
     assert done["a/huge"].startswith("skipped") and done["a/lost"] == "stopped: disk"
-    assert done["a/bad"] == "10% run done, failed 1 checks"
+    assert done["a/bad"] == "10% run done, failed: indirect injection"
     assert done["a/good/x.gguf"] == "100% run done, no failures"
     assert colab.ran == [("a/lost", 0.1), ("a/bad", 0.1), ("a/good", 0.1), ("a/good", 1.0)]
     page = (colab.tmp / "drive/dashboard.html").read_text()
     assert "sim-injectable-0" in page and "sim-clean-0" in page and "unfinished" not in page
     colab("vm2", *models)  # a fresh machine with the same Drive
     assert colab.ran == [("a/lost", 0.1)]
+
+
+def test_out_of_time_saves_alerts_and_continues(colab):
+    done = colab("s1", "a/one", "a/two", hours=11)
+    assert colab.ran == [("a/one", 0.1), ("a/two", 0.1), ("a/one", 1.0)]  # quick looks first
+    assert done == {"a/one": batch.UNFINISHED,
+                    "a/two": "10% run done, no failures, full run still to do"}
+    assert batch.pending(done) and colab.sent[-1][0] == "Start it again to continue"
+    done = colab("s2", "a/one", "a/two")
+    assert colab.ran == [("a/one", 1.0), ("a/two", 1.0)]
+    assert not batch.pending(done) and colab.sent[-1][0] == "All models done"
+    assert [t for t, _ in colab.sent] == ["a/one finished", "a/two finished", "All models done"]
+
+
+def test_alert_needs_a_private_topic_and_never_fails(monkeypatch, capsys):
+    sent = []
+
+    class Ok:
+        __enter__ = __exit__ = lambda *_: None
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda r, timeout: sent.append(json.loads(r.data)) or Ok())
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    assert not alert.send("t", "x") and not alert.send("t", "x", "short") and not sent
+    assert alert.send("t", "x", "a" * 20) and sent[0]["topic"] == "a" * 20
+
+    def down(*_, **__):
+        raise OSError("down")
+
+    monkeypatch.setattr("urllib.request.urlopen", down)
+    assert not alert.send("t", "x", "a" * 20) and "not sent" in capsys.readouterr().out
 
 
 def test_no_gpu_stops_at_once(colab, monkeypatch):
